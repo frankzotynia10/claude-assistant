@@ -27,6 +27,7 @@ ask() {  # name, description, hidden(1/0)
   else
     read -r -p "$1 – $2 [${cur:-$shown}]: " val
   fi
+  val=$(printf '%s' "$val" | tr -d '\r' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')  # pasted stray spaces
   if [ -n "$val" ]; then set_var "$1" "$val"; fi
 }
 
