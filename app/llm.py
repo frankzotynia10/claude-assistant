@@ -14,7 +14,8 @@ import time
 from datetime import datetime, time as dtime
 from zoneinfo import ZoneInfo
 
-from .config import DATA_DIR, Config
+from . import config as _config
+from .config import Config
 from .db import DB
 
 log = logging.getLogger(__name__)
@@ -31,7 +32,7 @@ class LimitReached(LLMError):
 class Claude:
     def __init__(self, db: DB, cfg: Config):
         self.db, self.cfg = db, cfg
-        self.workdir = DATA_DIR / "llm-workdir"  # empty, so nothing project-specific is loaded
+        self.workdir = _config.DATA_DIR / "llm-workdir"  # empty, so nothing project-specific is loaded
         self.workdir.mkdir(parents=True, exist_ok=True)
 
     def calls_today(self) -> int:

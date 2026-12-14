@@ -1,5 +1,3 @@
-import os
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -10,11 +8,15 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DISABLE_SCHEDULER", "1")
     monkeypatch.setenv("API_TOKEN", "t0ken")
     import importlib
-    from app import config, main, push
-    importlib.reload(config)
+    import sys
+    from app import config, push
+    importlib.reload(config)  # pick up DATA_DIR before the app module is (re)loaded
     monkeypatch.setattr(push, "KEY_PATH", tmp_path / "vapid.pem")
     monkeypatch.setattr(push, "_vapid", None)
-    m = importlib.reload(main)
+    if "app.main" in sys.modules:
+        m = importlib.reload(sys.modules["app.main"])
+    else:
+        m = importlib.import_module("app.main")
     sent = []
     monkeypatch.setattr(m.notify, "send", lambda cfg, db, title, msg, **kw: sent.append((title, msg, kw["click"])) or True)
     with TestClient(m.app) as c:
