@@ -12,10 +12,10 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import access, push
+from . import access, notify, push
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
@@ -174,6 +174,34 @@ def ask(body: AskBody):
 @app.post("/api/poll", dependencies=[Depends(auth)])
 def poll():
     return assistant.poll()
+
+
+class ReportBody(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    content: str = Field(min_length=1, max_length=30000)
+    source: str = Field(default="", max_length=60)
+
+
+def _preview(content: str) -> str:
+    for line in content.splitlines():
+        line = line.strip().lstrip("#*-• ").replace("**", "")
+        if line:
+            return line[:180]
+    return ""
+
+
+@app.post("/api/reports", dependencies=[Depends(auth)])
+def add_report(body: ReportBody):
+    """Reports from scheduled jobs (weekly job search, workout check-in...), shown under Brief."""
+    rid = db.add_report(body.source.strip(), body.title.strip(), body.content.strip())
+    notify.send(cfg, db, body.title.strip(), _preview(body.content), priority=3,
+                click=f"/?tab=brief&report={rid}", tags=["memo"], tag=f"report-{rid}")
+    return {"id": rid}
+
+
+@app.get("/api/reports", dependencies=[Depends(auth)])
+def list_reports(limit: int = 20):
+    return db.reports(max(1, min(limit, 100)))
 
 
 @app.get("/api/push/key", dependencies=[Depends(auth)])

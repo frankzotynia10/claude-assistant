@@ -66,6 +66,14 @@ CREATE TABLE IF NOT EXISTS push_subscriptions (
     created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS reports (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    source TEXT NOT NULL DEFAULT '',
+    title TEXT NOT NULL,
+    content TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY,
     state TEXT NOT NULL,      -- ok | error | not_configured
@@ -175,6 +183,17 @@ class DB:
     def mark_notified(self, ids: list[int]) -> None:
         for i in ids:
             self.x("UPDATE items SET notified=1 WHERE id=?", (i,))
+
+    # ---- reports from scheduled jobs ----------------------------------------
+
+    def add_report(self, source: str, title: str, content: str) -> int:
+        return self.x(
+            "INSERT INTO reports (ts, source, title, content) VALUES (?,?,?,?)",
+            (utcnow().isoformat(), source, title, content),
+        )
+
+    def reports(self, limit: int = 20) -> list[dict[str, Any]]:
+        return self.q("SELECT * FROM reports ORDER BY ts DESC LIMIT ?", (limit,))
 
     # ---- status, usage -----------------------------------------------------
 

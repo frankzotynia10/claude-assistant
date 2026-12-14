@@ -116,6 +116,21 @@
   .send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; flex: none; }
   .send svg { width: 18px; height: 18px; }
 
+  /* ---- reports ---- */
+  .report .h { justify-content: space-between; align-items: flex-start; }
+  .report .src { color: var(--muted); font-size: 13.5px; font-weight: 500; margin-top: 2px; }
+  .md { margin-top: 10px; font-size: 15.5px; line-height: 1.5; word-break: break-word; }
+  .report:not(.open) .md { max-height: 9.5em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
+  .md p { margin: 0 0 8px; }
+  .md .mh { font-weight: 650; margin: 14px 0 6px; color: var(--accent); font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
+  .md .mh:first-child { margin-top: 0; }
+  .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
+  .md li { margin: 4px 0; }
+  .md a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
+  .report .toggle { margin-top: 10px; color: var(--accent); font-weight: 600; font-size: 14.5px; padding: 0; }
+  .report.flash { animation: flash 1.6s ease; }
+  @keyframes flash { 30% { border-color: var(--accent); } }
+
   /* ---- status ---- */
   .rows { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
   .r { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-top: 1px solid var(--line); }
@@ -347,8 +362,58 @@ function briefBubbles(content) {
   });
 }
 
+// Small, safe markdown: everything is built as DOM nodes, links must be http(s).
+function mdInline(text) {
+  const out = [];
+  const re = /\*\*([^*]+)\*\*|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1]) out.push(el("strong", {}, m[1]));
+    else out.push(el("a", { href: m[3] || m[4], target: "_blank", rel: "noopener noreferrer" }, m[2] || m[4]));
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+function md(text) {
+  const root = el("div", { class: "md" });
+  let list = null, para = null;
+  for (const raw of text.split("\n")) {
+    const line = raw.trim();
+    const h = line.match(/^#{1,6}\s+(.*)$/), ul = line.match(/^[-*•]\s+(.*)$/), ol = line.match(/^\d+[.)]\s+(.*)$/);
+    if (!line) { list = para = null; continue; }
+    if (h) { list = para = null; root.append(el("div", { class: "mh" }, mdInline(h[1].replace(/\*\*/g, "")))); continue; }
+    if (ul || ol) {
+      const tag = ul ? "ul" : "ol";
+      if (!list || list.tagName.toLowerCase() !== tag) { list = el(tag); root.append(list); }
+      list.append(el("li", {}, mdInline((ul || ol)[1]))); para = null; continue;
+    }
+    list = null;
+    if (!para) { para = el("p"); root.append(para); } else para.append(el("br"));
+    para.append(...mdInline(line));
+  }
+  return root;
+}
+
+function reportCard(r, open) {
+  const card = el("div", { class: "card report" + (open ? " open" : ""), id: "report-" + r.id });
+  const body = md(r.content);
+  const toggle = el("button", { class: "toggle" }, open ? "Show less" : "Read more");
+  toggle.onclick = () => { const o = card.classList.toggle("open"); toggle.textContent = o ? "Show less" : "Read more"; };
+  card.append(el("div", { class: "h" }, el("div", {}, el("div", {}, r.title),
+    el("div", { class: "src" }, [r.source, when(r.ts)].filter(Boolean).join(" · ")))), body, toggle);
+  requestAnimationFrame(() => { if (!open && body.scrollHeight <= body.clientHeight + 4) toggle.remove(); });
+  return card;
+}
+
+let briefView = "brief", openReport = null;
 async function renderBrief() {
-  setTitles("Brief");
+  const t1 = el("button", { class: "tab2" + (briefView === "brief" ? " on" : "") }, "Brief");
+  const t2 = el("button", { class: "tab2" + (briefView === "reports" ? " on" : "") }, "Reports");
+  t1.onclick = () => { briefView = "brief"; render(); }; t2.onclick = () => { briefView = "reports"; render(); };
+  $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
+  if (briefView === "reports") return renderReports();
   $sub.textContent = greeting();
   const b = await api("/api/brief/latest");
   const runBtn = el("button", { class: "btn" }, b ? "Write a fresh one" : "Write my brief");
@@ -362,6 +427,18 @@ async function renderBrief() {
     ? el("div", { class: "thread" }, el("div", { class: "stamp" }, when(b.ts) + (b.used_llm ? "" : " · plain digest")), ...briefBubbles(b.content))
     : el("div", { class: "empty" }, el("div", { class: "big" }, "No brief yet"), "Your morning brief shows up here."),
     el("div", { class: "btns", style: "margin-top:16px" }, runBtn));
+}
+
+async function renderReports() {
+  $sub.textContent = "Weekly job search, workout check-in and PR reports.";
+  const rows = await api("/api/reports");
+  show(rows.length ? rows.map(r => reportCard(r, r.id === openReport || (openReport == null && r === rows[0])))
+    : el("div", { class: "empty" }, el("div", { class: "big" }, "No reports yet"), "Scheduled reports show up here."));
+  if (openReport != null) {
+    const c = document.getElementById("report-" + openReport);
+    if (c) { c.classList.add("flash"); c.scrollIntoView({ block: "start" }); }
+    openReport = null;
+  }
 }
 
 // ---- ask ----
@@ -509,8 +586,10 @@ document.getElementById("refresh").onclick = async (e) => {
   if (tab === "inbox") await api("/api/poll", { method: "POST" }).catch(() => {});
   b.disabled = false; render();
 };
-const wanted = new URLSearchParams(location.search).get("tab");  // set by notification taps
+const params = new URLSearchParams(location.search);  // set by notification taps
+const wanted = params.get("tab");
 if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
+if (params.get("report")) { tab = "brief"; briefView = "reports"; openReport = Number(params.get("report")); }
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "inbox") render(); });
 render();
