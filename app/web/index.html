@@ -4,7 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Assistant">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#c2410c">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="/icons/icon-192.png">
 <title>Assistant</title>
 <style>
   :root {
@@ -141,7 +147,9 @@ async function renderInbox() {
   pollBtn.onclick = async () => { pollBtn.disabled = true; pollBtn.textContent = "Checking…"; await api("/api/poll", { method: "POST" }).catch(() => {}); render(); };
   $view.replaceChildren(el("div", { class: "actions" }, pollBtn, toggle),
     ...(items.length ? items.map(itemCard) : [el("div", { class: "card muted" }, "Nothing needs you right now.")]));
-  document.getElementById("sub").textContent = `${items.filter(i => i.priority === "high").length} high`;
+  const high = items.filter(i => i.priority === "high").length;
+  document.getElementById("sub").textContent = `${high} high`;
+  if (navigator.setAppBadge) (high ? navigator.setAppBadge(high) : navigator.clearAppBadge()).catch(() => {});
 }
 
 async function renderBrief() {
@@ -182,11 +190,72 @@ async function renderStatus() {
     s.llm_usage_7d.map(r => el("tr", {}, el("td", {}, r.purpose), el("td", {}, r.model), el("td", {}, `${r.ok}/${r.calls}`),
       el("td", {}, `${r.input_tokens}/${r.output_tokens}`))));
   $view.replaceChildren(
+    await notificationsCard(s.push_devices),
     el("div", { class: "card" }, el("div", { class: "title" }, `Claude calls today: ${s.llm_calls_today} of ${s.llm_daily_limit}`),
       el("div", { class: "muted" }, `Checks every ${s.poll_minutes} min · brief at ${s.brief_time} (${s.timezone})`)),
     el("div", { class: "card" }, el("div", { class: "title" }, "Sources"), s.sources.length ? src : el("div", { class: "muted" }, "Not polled yet.")),
     el("div", { class: "card" }, el("div", { class: "title" }, "Claude usage, last 7 days"), s.llm_usage_7d.length ? use : el("div", { class: "muted" }, "No calls yet.")),
     el("div", { class: "actions" }, el("button", { on: { click: () => { localStorage.removeItem("apiToken"); location.reload(); } } }, "Change token")));
+}
+
+// ---- notifications (web push) ----
+const standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+const isiOS = /iPhone|iPad|iPod/.test(navigator.userAgent);
+
+function b64ToBytes(b64) {
+  const s = atob((b64 + "=".repeat((4 - b64.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, c => c.charCodeAt(0));
+}
+
+async function currentSubscription() {
+  if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
+  const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 3000))]);
+  return reg ? reg.pushManager.getSubscription() : null;
+}
+
+async function notificationsCard(devices) {
+  const card = el("div", { class: "card" }, el("div", { class: "title" }, "Notifications"));
+  const note = (t) => card.append(el("div", { class: "reason" }, t));
+  if (!window.isSecureContext) { note("Needs the HTTPS address of this app."); return card; }
+  if (isiOS && !standalone) { note("On iPhone: tap Share → Add to Home Screen, then open Assistant from your Home Screen to turn notifications on."); return card; }
+  if (!("PushManager" in window) || !("Notification" in window)) { note("This browser can't receive push notifications."); return card; }
+
+  const sub = await currentSubscription();
+  const on = sub && Notification.permission === "granted";
+  note(on ? `On for this device. ${devices} device${devices === 1 ? "" : "s"} subscribed.`
+          : Notification.permission === "denied" ? "Blocked. Turn them on in Settings → Notifications → Assistant."
+          : "Off for this device.");
+  const out = el("div", { class: "reason" });
+  const actions = el("div", { class: "actions" });
+  if (!on && Notification.permission !== "denied") {
+    const b = el("button", { class: "primary" }, "Enable notifications");
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        // Must be called straight from the tap, or iOS refuses.
+        const perm = await Notification.requestPermission();
+        if (perm !== "granted") throw new Error("Permission not given.");
+        const { publicKey } = await api("/api/push/key");
+        const reg = await navigator.serviceWorker.ready;
+        const s = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+        await api("/api/push/subscribe", { method: "POST", body: JSON.stringify(s.toJSON()) });
+        render();
+      } catch (e) { out.textContent = e.message; b.disabled = false; }
+    };
+    actions.append(b);
+  }
+  if (on) {
+    const t = el("button", {}, "Send test");
+    t.onclick = async () => { const r = await api("/api/push/test", { method: "POST" }); out.textContent = `Sent to ${r.sent} device(s).`; };
+    const off = el("button", {}, "Turn off");
+    off.onclick = async () => {
+      await api("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await sub.unsubscribe(); render();
+    };
+    actions.append(t, off);
+  }
+  card.append(actions, out);
+  return card;
 }
 
 async function render() {
@@ -201,6 +270,10 @@ async function render() {
 }
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+const wanted = new URLSearchParams(location.search).get("tab");  // set by notification taps
+if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
+if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
+document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "inbox") render(); });
 render();
 </script>
 </body>

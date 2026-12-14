@@ -53,7 +53,7 @@ class Assistant:
                     self.db.set_source_status(src.name, "error", detail)
                 result[src.name] = detail
             alerts = run_triage(self.db, self.cfg, self.llm, now)
-            if alerts and alert_items(self.cfg, alerts):
+            if alerts and alert_items(self.cfg, self.db, alerts):
                 self.db.mark_notified([a["id"] for a in alerts])
             result["alerts"] = len(alerts)
             return result
@@ -77,7 +77,8 @@ class Assistant:
             "INSERT INTO briefs (ts, content, used_llm) VALUES (?,?,?)", (ts, content, int(used_llm))
         )
         if push:
-            send(self.cfg, "Morning brief", content, priority=3, tags=["sunrise"])
+            send(self.cfg, self.db, "Morning brief", content, priority=3,
+                 click="/?tab=brief", tags=["sunrise"], tag="brief")
         return {"id": bid, "ts": ts, "content": content, "used_llm": used_llm}
 
     def ask(self, question: str) -> str:

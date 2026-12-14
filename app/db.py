@@ -59,6 +59,13 @@ CREATE TABLE IF NOT EXISTS suggestions (
     content TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint TEXT PRIMARY KEY,
+    keys TEXT NOT NULL,
+    user_agent TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY,
     state TEXT NOT NULL,      -- ok | error | not_configured

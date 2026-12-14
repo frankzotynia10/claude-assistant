@@ -14,6 +14,7 @@ from fastapi import Depends, FastAPI, Header, HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
+from . import push
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
@@ -33,6 +34,7 @@ assistant = Assistant(cfg, db)
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    push.vapid()  # create the push signing key on first start
     sched = None
     if os.environ.get("DISABLE_SCHEDULER") != "1":
         sched = BackgroundScheduler(timezone=cfg.timezone)
@@ -48,7 +50,8 @@ async def lifespan(_: FastAPI):
         sched.shutdown(wait=False)
 
 
-app = FastAPI(title="Claude Assistant", lifespan=lifespan)
+# No public API docs: the service may sit on the internet behind a reverse proxy.
+app = FastAPI(title="Claude Assistant", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 def auth(authorization: str = Header(default="")) -> None:
@@ -63,9 +66,29 @@ def _llm_http_error(e: LLMError) -> HTTPException:
     return HTTPException(429 if isinstance(e, LimitReached) else 502, str(e))
 
 
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+
 @app.get("/")
 def index():
-    return FileResponse(WEB / "index.html")
+    return FileResponse(WEB / "index.html", headers=NO_CACHE)
+
+
+@app.get("/sw.js")
+def service_worker():
+    return FileResponse(WEB / "sw.js", media_type="text/javascript", headers=NO_CACHE)
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return FileResponse(WEB / "manifest.webmanifest", media_type="application/manifest+json")
+
+
+@app.get("/icons/{name}")
+def icon(name: str):
+    if name not in ("icon-192.png", "icon-512.png", "apple-touch-icon.png"):
+        raise HTTPException(404)
+    return FileResponse(WEB / "icons" / name, media_type="image/png")
 
 
 @app.get("/api/health")
@@ -142,6 +165,42 @@ def poll():
     return assistant.poll()
 
 
+@app.get("/api/push/key", dependencies=[Depends(auth)])
+def push_key():
+    return {"publicKey": push.public_key()}
+
+
+class Subscription(BaseModel):
+    endpoint: str
+    keys: dict[str, str]
+
+
+@app.post("/api/push/subscribe", dependencies=[Depends(auth)])
+def push_subscribe(sub: Subscription, user_agent: str = Header(default="")):
+    try:
+        push.save_subscription(db, sub.model_dump(), user_agent)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"ok": True}
+
+
+class Endpoint(BaseModel):
+    endpoint: str
+
+
+@app.post("/api/push/unsubscribe", dependencies=[Depends(auth)])
+def push_unsubscribe(body: Endpoint):
+    push.delete_subscription(db, body.endpoint)
+    return {"ok": True}
+
+
+@app.post("/api/push/test", dependencies=[Depends(auth)])
+def push_test():
+    sent = push.send_all(db, cfg, "Test notification", "Notifications from your assistant work.",
+                         url="/?tab=status", tag="test")
+    return {"sent": sent}
+
+
 @app.get("/api/status", dependencies=[Depends(auth)])
 def status():
     week_ago = (utcnow() - timedelta(days=7)).isoformat()
@@ -157,6 +216,7 @@ def status():
         "llm_calls_today": assistant.llm.calls_today(),
         "llm_daily_limit": cfg.llm.daily_call_limit,
         "llm_usage_7d": usage,
+        "push_devices": db.q("SELECT COUNT(*) AS n FROM push_subscriptions")[0]["n"],
         "poll_minutes": cfg.poll_minutes,
         "brief_time": cfg.brief_time,
         "timezone": cfg.timezone,

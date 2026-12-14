@@ -76,15 +76,19 @@ approval is required, that account needs your IT admin, or leave Outlook off.
 - Asana: My Settings → Apps → Developer apps → personal access token → `ASANA_TOKEN`. Then set
   `asana.enabled: true`.
 
-### 6. Phone
+### 6. Phone: a home-screen app with push notifications
 
-- **Notifications:** install the **ntfy** app and subscribe to your `ntfy_topic`. Make the topic long
-  and random, because anyone who knows a topic on ntfy.sh can read it. You can also self-host ntfy on Unraid.
-- **App:** with Tailscale on the Unraid box and your iPhone, open `http://<unraid-name>:8787` in
-  Safari → Share → **Add to Home Screen**. Enter your `API_TOKEN` once.
-- Set `public_url` in config so tapping a notification opens it.
+The web page installs as a home-screen app, and on iOS 16.4+ it gets real push notifications. No
+Apple developer account or ntfy app is needed. It needs an **HTTPS** address:
 
-Don't forward port 8787 to the internet. Use Tailscale.
+1. Put the service behind a reverse proxy with a real certificate, e.g. a Nginx Proxy Manager proxy
+   host `assistant.example.com` → `http://<server>:8787` with a Let's Encrypt cert and Force SSL.
+   Every `/api` call needs the `API_TOKEN`, and the API docs pages are turned off.
+2. Set `notify.public_url` in config to that address (it's also the contact Apple's push service sees).
+3. On the iPhone, open the address in Safari → Share → **Add to Home Screen**, then open **Assistant**
+   from the Home Screen, enter your `API_TOKEN`, and on the **Status** tab tap **Enable notifications**.
+
+ntfy keeps working alongside if `ntfy_topic` is set; clear it to use push only.
 
 ## API (for the future iOS app)
 
