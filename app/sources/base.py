@@ -22,7 +22,7 @@ class SourceNotConfigured(Exception):
 class Item:
     source: str
     external_id: str
-    kind: str  # email | event | pr | task
+    kind: str  # email | event | pr | task | mention
     title: str
     body: str = ""
     url: str = ""

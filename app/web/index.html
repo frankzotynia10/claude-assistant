@@ -256,7 +256,7 @@ function renderLogin(msg) {
 }
 
 // ---- inbox ----
-const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task" };
+const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana" };
 const LEVEL = { high: "Needs you", normal: "Worth a look", low: "Low priority" };
 
 function itemRow(it) {
@@ -269,7 +269,7 @@ function itemRow(it) {
   };
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
-  const meta = it.kind === "email" ? it.meta.from : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : (it.meta && it.meta.repo) || "";
+  const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : (it.meta && it.meta.repo) || "";
   const btns = el("div", { class: "btns" },
     it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: "btn primary" }, "Open") : null,
     el("button", { class: "btn", on: { click: () => setStatus("done") } }, "Done"),

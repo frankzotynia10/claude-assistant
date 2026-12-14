@@ -31,7 +31,7 @@ def test_email_rules():
     c = cfg(vip_senders=["boss@work.com"], ignore_senders=["@spam.io"])
     assert rule_priority(item("email", {"from": "Boss <BOSS@work.com>"}), c, TODAY, {})[0] == "high"
     assert rule_priority(item("email", {"from": "x@spam.io"}), c, TODAY, {})[0] == "ignore"
-    assert rule_priority(item("email", {"from": "news@shop.com", "bulk": True}), c, TODAY, {})[0] == "low"
+    assert rule_priority(item("email", {"from": "news@shop.com", "bulk": True}), c, TODAY, {})[0] == "ignore"
     assert rule_priority(item("email", {"from": "friend@mail.com"}), c, TODAY, {}) == (None, "")
 
 
@@ -154,3 +154,39 @@ def test_triage_failure_does_not_retry(tmp_path):
     run_triage(db, cfg(), llm, NOW)
     assert llm.calls == 1
     assert {r["priority"] for r in db.q("SELECT priority FROM items")} == {"normal"}
+
+
+# ---- email noise and Asana mentions ---------------------------------------------
+
+def test_account_notices_and_bulk_are_hidden():
+    c = cfg()
+    notice = item("email", {"from": "Google <no-reply@accounts.google.com>"}, title="Security alert")
+    assert rule_priority(notice, c, TODAY, {}) == ("ignore", "Automated account notice")
+    code = item("email", {"from": "Microsoft <account-security-noreply@microsoft.com>"}, title="Your single-use code")
+    assert rule_priority(code, c, TODAY, {})[0] == "ignore"
+    assert rule_priority(item("email", {"from": "news@shop.com", "bulk": True}), c, TODAY, {})[0] == "ignore"
+    # A person writing about a password is still Claude's call.
+    person = item("email", {"from": "Dana <dana@work.com>"}, title="Password for the shared drive")
+    assert rule_priority(person, c, TODAY, {}) == (None, "")
+
+
+def test_rules_rejudge_already_triaged_email(tmp_path):
+    db = DB(tmp_path / "a.db")
+    db.upsert_items([Item("gmail", "1", "email", "Security alert", meta={"from": "no-reply@accounts.google.com"})], NOW.isoformat())
+    (row,) = db.q("SELECT id FROM items")
+    db.set_priority(row["id"], "high", "Claude said so")
+
+    class NoClaude:
+        def run(self, *a, **k):
+            raise AssertionError("rules should decide this")
+
+    run_triage(db, cfg(), NoClaude(), NOW)
+    assert db.q("SELECT priority FROM items")[0]["priority"] == "ignore"
+
+
+def test_asana_mentions():
+    from app.sources.asana import mentions, plain
+    html_text = '<body><a data-asana-gid="42" data-asana-accessible="true" data-asana-type="user">@Frank</a> can you check &amp; sign?</body>'
+    assert mentions(html_text, "42") and not mentions(html_text, "4")
+    assert plain(html_text) == "@Frank can you check & sign?"
+    assert rule_priority(item("mention", {"from": "Dana"}), cfg(), TODAY, {})[0] == "high"

@@ -49,7 +49,7 @@ def digest(db: DB, cfg: Config, now: datetime) -> str:
             rows.append(f"- {when} {e['title']} ({e['meta'].get('calendar', '')}){note}")
         section(f"Calendar {label.lower()} ({day:%a %d %b})", rows)
 
-    section("Tasks", [f"- {t['title']} — {t['reason']}" for t in items if t["kind"] == "task"])
+    section("Asana mentions", [f"- {t['title']}: {t['body'][:160]}" for t in items if t["kind"] == "mention"])
     section("Pull requests", [f"- [{p['priority']}] {p['title']} — {p['reason']}" for p in items if p["kind"] == "pr"])
     mails = [m for m in items if m["kind"] == "email"]
     mails.sort(key=lambda m: m["priority"] != "high")
