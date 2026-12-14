@@ -1,0 +1,13 @@
+# Pulls the image GitHub Actions builds; nothing is built on the server.
+# Update: docker compose pull && docker compose up -d
+services:
+  claude-assistant:
+    image: ghcr.io/frankzotynia10/claude-assistant:latest
+    container_name: claude-assistant
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "8787:8787"
+    volumes:
+      # config.yaml, the database and sign-in tokens live here
+      - /mnt/user/appdata/claude-assistant:/data

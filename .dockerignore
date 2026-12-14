@@ -1,0 +1,7 @@
+.env
+data/
+.venv/
+.git/
+tests/
+**/__pycache__
+client_secret*.json

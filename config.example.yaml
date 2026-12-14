@@ -1,0 +1,48 @@
+# Copy to /mnt/user/appdata/claude-assistant/config.yaml. Restart the container after changes.
+
+timezone: America/New_York
+poll_minutes: 20            # how often sources are checked; checking costs no Claude tokens
+brief_time: "07:00"
+calendar_lookahead_hours: 36
+
+# Given to Claude when it sorts email. A sentence or two is plenty.
+about_me: >
+  Software engineer. Care about mail from my manager, clients, family, bills and travel.
+
+llm:
+  triage_model: haiku       # sorts unclear emails, ~25 per call
+  brief_model: sonnet       # one call per morning
+  fix_model: sonnet         # only when you tap "Suggest fix"
+  ask_model: haiku          # the Ask tab
+  daily_call_limit: 40      # hard stop for the day
+  brief_use_llm: true       # false = plain digest, zero tokens
+
+notify:
+  ntfy_url: https://ntfy.sh
+  ntfy_topic: ""            # long and random, e.g. assistant-7f3k9q2m8x
+  public_url: ""            # e.g. http://tower.your-tailnet.ts.net:8787
+
+rules:
+  vip_senders: []           # parts of addresses or domains: ["boss@work.com", "@school.org"]
+  ignore_senders: []
+  ignore_newsletters: true
+  low_priority_pr_authors: ["dependabot[bot]", "renovate[bot]"]
+
+sources:
+  gmail:
+    enabled: true
+    query: "in:inbox newer_than:2d"
+  google_calendar:
+    enabled: true
+    calendar_ids: [primary]
+  outlook_mail:
+    enabled: true
+    days_back: 2
+  outlook_calendar:
+    enabled: true
+  github:
+    enabled: true
+    repos: []               # empty = every open PR that involves you
+  asana:
+    enabled: false
+    workspace_gid: ""       # empty = your first workspace

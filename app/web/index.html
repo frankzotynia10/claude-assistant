@@ -1,0 +1,207 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Assistant">
+<title>Assistant</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de;
+    --accent: #c2410c; --high: #b91c1c; --normal: #1d4ed8; --low: #6b6b66;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #161615; --card: #1f1f1d; --text: #ececea; --muted: #9a9a94; --line: #2e2e2b;
+            --accent: #fb923c; --high: #f87171; --normal: #93c5fd; --low: #9a9a94; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.45 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--text);
+         padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom)); }
+  header { padding: 16px 16px 4px; display: flex; justify-content: space-between; align-items: baseline; }
+  h1 { font-size: 24px; margin: 0; }
+  .muted { color: var(--muted); font-size: 13px; }
+  main { padding: 8px 12px; max-width: 720px; margin: 0 auto; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; }
+  .p-high { color: var(--high); } .p-normal { color: var(--normal); } .p-low { color: var(--low); }
+  .title { font-weight: 600; margin: 4px 0 2px; word-break: break-word; }
+  .reason { color: var(--muted); font-size: 14px; }
+  button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: transparent; color: var(--text);
+           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .5; }
+  .actions { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
+  a { color: var(--accent); }
+  pre, .prose { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
+  pre.code { font: 13px/1.4 ui-monospace, Menlo, monospace; background: var(--bg); padding: 8px; border-radius: 8px; overflow-x: auto; margin-top: 8px; }
+  textarea { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line);
+        padding-bottom: env(safe-area-inset-bottom); }
+  nav button { flex: 1; border: 0; border-radius: 0; padding: 14px 0; font-size: 15px; }
+  nav button.on { color: var(--accent); font-weight: 600; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .state-ok { color: #15803d; } .state-error { color: var(--high); } .state-not_configured { color: var(--accent); }
+</style>
+</head>
+<body>
+<header><h1 id="heading">Inbox</h1><span class="muted" id="sub"></span></header>
+<main id="view"></main>
+<nav>
+  <button data-tab="inbox" class="on">Inbox</button>
+  <button data-tab="brief">Brief</button>
+  <button data-tab="ask">Ask</button>
+  <button data-tab="status">Status</button>
+</nav>
+<script>
+// Everything from the server is rendered with textContent: email subjects are untrusted.
+const $view = document.getElementById("view");
+let tab = "inbox", showLow = false;
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "on") for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
+    else if (k === "class") e.className = v;
+    else e[k] = v;
+  }
+  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return e;
+}
+
+const token = () => localStorage.getItem("apiToken");
+
+function renderLogin(msg) {
+  const input = el("input", { type: "password", placeholder: "API_TOKEN from the server's .env", autocomplete: "current-password" });
+  input.style.cssText = "width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)";
+  const save = () => { if (input.value.trim()) { localStorage.setItem("apiToken", input.value.trim()); render(); } };
+  input.onkeydown = (e) => { if (e.key === "Enter") save(); };
+  $view.replaceChildren(el("div", { class: "card" }, el("div", { class: "title" }, "Enter your token"),
+    msg ? el("div", { class: "reason" }, msg) : null, input,
+    el("div", { class: "actions" }, el("button", { class: "primary", on: { click: save } }, "Save"))));
+}
+
+class NeedLogin extends Error {}
+
+async function api(path, opts = {}) {
+  if (!token()) throw new NeedLogin("");
+  const r = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + token(), "Content-Type": "application/json" } });
+  if (r.status === 401) { localStorage.removeItem("apiToken"); throw new NeedLogin("That token was wrong."); }
+  const data = await r.json().catch(() => null);
+  if (!r.ok) throw new Error((data && data.detail) || ("HTTP " + r.status));
+  return data;
+}
+
+function when(iso) {
+  if (!iso) return "";
+  const d = new Date(iso), now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  return sameDay ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+                 : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " +
+                   d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+const KIND = { email: "Email", event: "Calendar", pr: "PR", task: "Task" };
+
+function itemCard(it) {
+  const card = el("div", { class: "card" });
+  const out = el("div");
+  const setStatus = async (s) => { await api(`/api/items/${it.id}/status`, { method: "POST", body: JSON.stringify({ status: s }) }); card.remove(); };
+  const actions = el("div", { class: "actions" },
+    it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener" }, el("button", {}, "Open")) : null,
+    el("button", { on: { click: () => setStatus("done") } }, "Done"),
+    el("button", { on: { click: () => setStatus("dismissed") } }, "Dismiss"));
+  if (it.kind === "pr" && it.meta.checks === "failing") {
+    const b = el("button", { class: "primary" }, "Suggest fix");
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = "Thinking…";
+      try { const s = await api(`/api/items/${it.id}/suggest-fix`, { method: "POST" }); out.replaceChildren(el("pre", { class: "code" }, s.content)); }
+      catch (e) { out.replaceChildren(el("p", { class: "reason" }, e.message)); }
+      b.disabled = false; b.textContent = "Suggest fix";
+    };
+    actions.append(b);
+  }
+  const meta = it.kind === "email" ? it.meta.from : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : "";
+  card.append(
+    el("div", { class: "row" }, el("span", { class: `pill p-${it.priority}` }, it.priority),
+       el("span", { class: "muted" }, KIND[it.kind] || it.kind), el("span", { class: "muted" }, meta || "")),
+    el("div", { class: "title" }, it.title),
+    el("div", { class: "reason" }, it.reason || ""),
+    actions, out);
+  return card;
+}
+
+async function renderInbox() {
+  const items = await api(`/api/items?min_priority=${showLow ? "low" : "normal"}`);
+  const toggle = el("button", { on: { click: () => { showLow = !showLow; render(); } } }, showLow ? "Hide low priority" : "Show low priority");
+  const pollBtn = el("button", {}, "Check now");
+  pollBtn.onclick = async () => { pollBtn.disabled = true; pollBtn.textContent = "Checking…"; await api("/api/poll", { method: "POST" }).catch(() => {}); render(); };
+  $view.replaceChildren(el("div", { class: "actions" }, pollBtn, toggle),
+    ...(items.length ? items.map(itemCard) : [el("div", { class: "card muted" }, "Nothing needs you right now.")]));
+  document.getElementById("sub").textContent = `${items.filter(i => i.priority === "high").length} high`;
+}
+
+async function renderBrief() {
+  const b = await api("/api/brief/latest");
+  const runBtn = el("button", { class: "primary" }, "Write a new brief");
+  runBtn.onclick = async () => {
+    runBtn.disabled = true; runBtn.textContent = "Writing…";
+    try { await api("/api/brief/run", { method: "POST" }); } catch (e) { alert(e.message); }
+    render();
+  };
+  $view.replaceChildren(el("div", { class: "actions" }, runBtn),
+    b ? el("div", { class: "card" }, el("div", { class: "muted" }, when(b.ts) + (b.used_llm ? "" : " · plain digest")),
+          el("div", { class: "prose" }, b.content))
+      : el("div", { class: "card muted" }, "No brief yet."));
+}
+
+function renderAsk() {
+  if (!token()) throw new NeedLogin("");
+  const q = el("textarea", { rows: 3, placeholder: "What's my afternoon look like? Anything I'm forgetting?" });
+  const out = el("div");
+  const go = el("button", { class: "primary" }, "Ask");
+  go.onclick = async () => {
+    if (!q.value.trim()) return;
+    go.disabled = true; go.textContent = "Thinking…";
+    try { const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ question: q.value }) });
+          out.replaceChildren(el("div", { class: "card prose" }, r.answer)); }
+    catch (e) { out.replaceChildren(el("div", { class: "card reason" }, e.message)); }
+    go.disabled = false; go.textContent = "Ask";
+  };
+  $view.replaceChildren(q, el("div", { class: "actions" }, go), out);
+}
+
+async function renderStatus() {
+  const s = await api("/api/status");
+  const src = el("table", {}, el("tr", {}, el("th", {}, "Source"), el("th", {}, "State"), el("th", {}, "Detail")),
+    s.sources.map(r => el("tr", {}, el("td", {}, r.source), el("td", { class: "state-" + r.state }, r.state), el("td", {}, r.detail))));
+  const use = el("table", {}, el("tr", {}, el("th", {}, "Purpose"), el("th", {}, "Model"), el("th", {}, "Calls"), el("th", {}, "Tokens in/out")),
+    s.llm_usage_7d.map(r => el("tr", {}, el("td", {}, r.purpose), el("td", {}, r.model), el("td", {}, `${r.ok}/${r.calls}`),
+      el("td", {}, `${r.input_tokens}/${r.output_tokens}`))));
+  $view.replaceChildren(
+    el("div", { class: "card" }, el("div", { class: "title" }, `Claude calls today: ${s.llm_calls_today} of ${s.llm_daily_limit}`),
+      el("div", { class: "muted" }, `Checks every ${s.poll_minutes} min · brief at ${s.brief_time} (${s.timezone})`)),
+    el("div", { class: "card" }, el("div", { class: "title" }, "Sources"), s.sources.length ? src : el("div", { class: "muted" }, "Not polled yet.")),
+    el("div", { class: "card" }, el("div", { class: "title" }, "Claude usage, last 7 days"), s.llm_usage_7d.length ? use : el("div", { class: "muted" }, "No calls yet.")),
+    el("div", { class: "actions" }, el("button", { on: { click: () => { localStorage.removeItem("apiToken"); location.reload(); } } }, "Change token")));
+}
+
+async function render() {
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
+  document.getElementById("heading").textContent = { inbox: "Inbox", brief: "Brief", ask: "Ask", status: "Status" }[tab];
+  document.getElementById("sub").textContent = "";
+  try { await ({ inbox: renderInbox, brief: renderBrief, ask: renderAsk, status: renderStatus })[tab](); }
+  catch (e) {
+    if (e instanceof NeedLogin) renderLogin(e.message);
+    else $view.replaceChildren(el("div", { class: "card reason" }, e.message));
+  }
+}
+
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+render();
+</script>
+</body>
+</html>
