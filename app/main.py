@@ -10,11 +10,12 @@ from pathlib import Path
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import Depends, FastAPI, Header, HTTPException
-from fastapi.responses import FileResponse
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel
+from starlette.concurrency import run_in_threadpool
 
-from . import push
+from . import access, push
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
@@ -52,6 +53,16 @@ async def lifespan(_: FastAPI):
 
 # No public API docs: the service may sit on the internet behind a reverse proxy.
 app = FastAPI(title="Claude Assistant", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def cloudflare_access(request: Request, call_next):
+    ca = cfg.cloudflare_access
+    if access.enabled(ca) and access.needs_check(request.headers):
+        token = access.token_from(request.headers, request.cookies)
+        if not await run_in_threadpool(access.verify, ca, token):
+            return JSONResponse({"detail": "Sign in through Cloudflare Access."}, status_code=403)
+    return await call_next(request)
 
 
 def auth(authorization: str = Header(default="")) -> None:

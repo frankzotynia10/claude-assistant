@@ -88,6 +88,10 @@ Apple developer account or ntfy app is needed. It needs an **HTTPS** address:
 3. On the iPhone, open the address in Safari → Share → **Add to Home Screen**, then open **Assistant**
    from the Home Screen, enter your `API_TOKEN`, and on the **Status** tab tap **Enable notifications**.
 
+**Recommended: Cloudflare Access.** Proxy the hostname through Cloudflare, add a self-hosted Access
+app that allows only your email, and set Cloudflare SSL to *Full (strict)* for that hostname. Then
+fill in `cloudflare_access` in config so the app rejects anything that skipped Cloudflare.
+
 ntfy keeps working alongside if `ntfy_topic` is set; clear it to use push only.
 
 ## API (for the future iOS app)

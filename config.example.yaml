@@ -46,3 +46,10 @@ sources:
   asana:
     enabled: false
     workspace_gid: ""       # empty = your first workspace
+
+# Optional: Cloudflare Access in front of the public address. With both set, requests that arrive
+# through a reverse proxy must carry a valid Access token, so nobody can skip Access by connecting
+# to your home IP directly. Find both in Zero Trust → Access → Applications → your app.
+cloudflare_access:
+  team_domain: ""   # e.g. myteam.cloudflareaccess.com
+  aud: ""           # Application Audience (AUD) Tag

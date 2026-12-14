@@ -80,6 +80,14 @@ class SourcesConfig(BaseModel):
     asana: AsanaConfig = Field(default_factory=AsanaConfig)
 
 
+class AccessConfig(BaseModel):
+    """Cloudflare Access in front of the public address. When both are set, any request that
+    arrives through a reverse proxy must carry a valid Access token, so going around Cloudflare
+    to the home IP gets nowhere. Direct LAN requests to :8787 are not affected."""
+    team_domain: str = ""  # e.g. myteam.cloudflareaccess.com
+    aud: str = ""  # the Access application's "Application Audience (AUD) Tag"
+
+
 class Config(BaseModel):
     timezone: str = "UTC"
     poll_minutes: int = 20
@@ -91,6 +99,7 @@ class Config(BaseModel):
     notify: NotifyConfig = Field(default_factory=NotifyConfig)
     rules: RulesConfig = Field(default_factory=RulesConfig)
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
+    cloudflare_access: AccessConfig = Field(default_factory=AccessConfig)
 
 
 def load_config(path: str | Path | None = None) -> Config:
