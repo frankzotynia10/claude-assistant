@@ -9,6 +9,11 @@ permissions:
   contents: read
   packages: write
 
+# Only the latest push builds and deploys, so overlapping deploys can't fight over the container.
+concurrency:
+  group: build-and-deploy
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -47,3 +52,18 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  deploy:
+    # n8n then SSHes into apollo: docker compose pull && up -d.
+    needs: image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger n8n deploy
+        env:
+          SECRET: ${{ secrets.N8N_DEPLOY_SECRET }}
+        run: |
+          if [ -z "$SECRET" ]; then echo "N8N_DEPLOY_SECRET not set; skipping deploy"; exit 0; fi
+          curl -fsS -X POST https://n8n.mayfairlabs.cloud/webhook/claude-assistant-deploy \
+            -H "Content-Type: application/json" \
+            -H "X-Deploy-Secret: $SECRET" \
+            -d '{"repo": "${{ github.repository }}", "commit": "${{ github.sha }}"}'
