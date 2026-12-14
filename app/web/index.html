@@ -7,195 +7,426 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Assistant">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#c2410c">
+<meta name="theme-color" content="#0f0e0d">
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="icon" type="image/png" href="/icons/icon-192.png">
 <title>Assistant</title>
 <style>
   :root {
-    color-scheme: light dark;
-    --bg: #f6f6f4; --card: #fff; --text: #1d1d1b; --muted: #6b6b66; --line: #e3e3de;
-    --accent: #c2410c; --high: #b91c1c; --normal: #1d4ed8; --low: #6b6b66;
+    color-scheme: dark;
+    --bg: #0f0e0d; --surface: #1b1a18; --surface-2: #252421; --raised: #2e2c29;
+    --text: #f2efe9; --muted: #9b968d; --faint: #6c6861; --line: rgba(255,255,255,.07);
+    --accent: #e8744f; --accent-ink: #1a0f0a; --accent-soft: rgba(232,116,79,.16);
+    --high: #f07a6a; --normal: #e0b25c; --low: #8f8a82; --ok: #7cc68d; --info: #8cb4f0;
+    --r-lg: 22px; --r-md: 16px; --r-sm: 12px;
+    --nav-h: 74px;
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #161615; --card: #1f1f1d; --text: #ececea; --muted: #9a9a94; --line: #2e2e2b;
-            --accent: #fb923c; --high: #f87171; --normal: #93c5fd; --low: #9a9a94; }
-  }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.45 -apple-system, system-ui, sans-serif; background: var(--bg); color: var(--text);
-         padding: env(safe-area-inset-top) 0 calc(64px + env(safe-area-inset-bottom)); }
-  header { padding: 16px 16px 4px; display: flex; justify-content: space-between; align-items: baseline; }
-  h1 { font-size: 24px; margin: 0; }
-  .muted { color: var(--muted); font-size: 13px; }
-  main { padding: 8px 12px; max-width: 720px; margin: 0 auto; }
-  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; margin: 8px 0; }
-  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .pill { font-size: 12px; padding: 1px 8px; border-radius: 99px; border: 1px solid currentColor; }
-  .p-high { color: var(--high); } .p-normal { color: var(--normal); } .p-low { color: var(--low); }
-  .title { font-weight: 600; margin: 4px 0 2px; word-break: break-word; }
-  .reason { color: var(--muted); font-size: 14px; }
-  button { font: inherit; font-size: 14px; border: 1px solid var(--line); background: transparent; color: var(--text);
-           border-radius: 8px; padding: 6px 12px; cursor: pointer; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button:disabled { opacity: .5; }
-  .actions { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; }
-  a { color: var(--accent); }
-  pre, .prose { white-space: pre-wrap; word-break: break-word; font: inherit; margin: 0; }
-  pre.code { font: 13px/1.4 ui-monospace, Menlo, monospace; background: var(--bg); padding: 8px; border-radius: 8px; overflow-x: auto; margin-top: 8px; }
-  textarea { width: 100%; font: inherit; padding: 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--card); color: var(--text); }
-  nav { position: fixed; bottom: 0; left: 0; right: 0; display: flex; background: var(--card); border-top: 1px solid var(--line);
-        padding-bottom: env(safe-area-inset-bottom); }
-  nav button { flex: 1; border: 0; border-radius: 0; padding: 14px 0; font-size: 15px; }
-  nav button.on { color: var(--accent); font-weight: 600; }
-  table { width: 100%; border-collapse: collapse; font-size: 14px; }
-  td, th { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
-  .state-ok { color: #15803d; } .state-error { color: var(--high); } .state-not_configured { color: var(--accent); }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { background: var(--bg); }
+  body { margin: 0; color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+         -webkit-font-smoothing: antialiased; min-height: 100vh;
+         padding: env(safe-area-inset-top) 0 calc(var(--nav-h) + 24px + env(safe-area-inset-bottom)); }
+  body.chat { padding-bottom: calc(var(--nav-h) + 96px + env(safe-area-inset-bottom)); }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  a { color: inherit; text-decoration: none; }
+  .wrap { max-width: 640px; margin: 0 auto; padding: 0 18px; }
+
+  /* ---- top bar ---- */
+  .topbar { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: 10px 0 4px; }
+  .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface); display: grid; place-items: center;
+           border: 1px solid var(--line); }
+  .round svg { width: 20px; height: 20px; }
+  .round:active { background: var(--surface-2); }
+  .orb { justify-self: center; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
+         background: radial-gradient(circle at 50% 40%, #2a2622, #171513); border: 1px solid var(--line);
+         box-shadow: 0 6px 24px rgba(232,116,79,.12); }
+  .orb svg { width: 30px; height: 30px; }
+  .orb.busy svg { animation: pulse 1.4s ease-in-out infinite; }
+  @keyframes pulse { 50% { transform: scale(.86); opacity: .7; } }
+  .titles { display: flex; align-items: baseline; gap: 18px; margin: 14px 0 6px; }
+  .titles h1 { font-size: 28px; line-height: 1.1; letter-spacing: -.02em; margin: 0; font-weight: 650; }
+  .titles .tab2 { font-size: 28px; line-height: 1.1; letter-spacing: -.02em; font-weight: 650; color: var(--faint); padding: 0; }
+  .titles .tab2.on { color: var(--text); }
+  .titles .spacer { flex: 1; }
+  .sub { color: var(--muted); font-size: 14px; margin: 0 0 8px; }
+
+  /* ---- lists ---- */
+  .section { color: var(--muted); font-size: 14px; margin: 22px 2px 6px; display: flex; gap: 6px; }
+  .section b { color: var(--faint); font-weight: 500; }
+  .list { background: var(--surface); border-radius: var(--r-lg); border: 1px solid var(--line); overflow: hidden; }
+  .item { display: grid; grid-template-columns: 30px 1fr; gap: 0 10px; padding: 14px 16px; border-top: 1px solid var(--line);
+          animation: rise .25s ease both; }
+  .item:first-child { border-top: 0; }
+  @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
+  .check { width: 24px; height: 24px; border-radius: 8px; border: 1.6px solid #4a4741; margin-top: 1px; display: grid; place-items: center; }
+  .check svg { width: 14px; height: 14px; opacity: 0; }
+  .check:active, .check.done { background: var(--ok); border-color: var(--ok); }
+  .check.done svg { opacity: 1; }
+  .item .body { min-width: 0; cursor: pointer; }
+  .item .t { font-weight: 600; font-size: 16.5px; word-break: break-word; }
+  .meta { font-size: 14px; color: var(--muted); margin-top: 2px; word-break: break-word; }
+  .meta .lvl { font-weight: 550; }
+  .lvl.high { color: var(--high); } .lvl.normal { color: var(--normal); } .lvl.low { color: var(--low); }
+  .reason { color: var(--muted); font-size: 14px; margin-top: 4px; }
+  .more { grid-column: 2; display: none; margin-top: 10px; }
+  .item.open .more { display: block; }
+  .item.leaving { opacity: 0; transform: translateX(24px); transition: .25s ease; }
+
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  .btn { padding: 9px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 15px; font-weight: 550; }
+  .btn:active { background: var(--raised); }
+  .btn.primary { background: var(--text); color: var(--bg); border-color: transparent; }
+  .btn.accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+  .btn.wide { flex: 1; text-align: center; padding: 12px 16px; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; margin: 12px 0; animation: rise .25s ease both; }
+  .card .h { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16.5px; }
+  .card .h .ico { width: 34px; height: 34px; border-radius: 11px; background: var(--surface-2); display: grid; place-items: center; }
+  .card .h .ico svg { width: 18px; height: 18px; }
+  .empty { text-align: center; color: var(--muted); padding: 48px 16px; }
+  .empty .big { font-size: 20px; color: var(--text); font-weight: 600; margin-bottom: 4px; }
+
+  pre.code { font: 13px/1.45 ui-monospace, Menlo, monospace; background: var(--bg); padding: 12px; border-radius: var(--r-sm);
+             overflow-x: auto; margin: 10px 0 0; white-space: pre-wrap; word-break: break-word; }
+
+  /* ---- chat bubbles (brief + ask) ---- */
+  .thread { display: flex; flex-direction: column; gap: 10px; padding-top: 6px; }
+  .bubble { max-width: 86%; padding: 12px 15px; border-radius: 20px; white-space: pre-wrap; word-break: break-word; animation: rise .25s ease both; }
+  .bubble.bot { background: var(--surface-2); border-top-left-radius: 8px; align-self: flex-start; }
+  .bubble.me { background: var(--accent); color: var(--accent-ink); border-bottom-right-radius: 8px; align-self: flex-end; font-weight: 500; }
+  .bubble .lbl { display: block; font-size: 12.5px; letter-spacing: .04em; text-transform: uppercase; color: var(--accent); font-weight: 650; margin-bottom: 4px; }
+  .bubble ul { margin: 2px 0 0; padding-left: 18px; white-space: normal; }
+  .bubble li { margin: 3px 0; }
+  .stamp { align-self: center; color: var(--faint); font-size: 12.5px; margin: 4px 0; }
+  .typing { display: inline-flex; gap: 4px; }
+  .typing i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); animation: blink 1.2s infinite; }
+  .typing i:nth-child(2) { animation-delay: .2s; } .typing i:nth-child(3) { animation-delay: .4s; }
+  @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
+  .suggest { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+  .chip { padding: 9px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: 14.5px; color: var(--muted); }
+
+  .composer { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + 18px + env(safe-area-inset-bottom)); z-index: 5; }
+  .composer .box { display: flex; align-items: flex-end; gap: 8px; background: var(--surface); border: 1px solid var(--line);
+                   border-radius: 26px; padding: 6px 6px 6px 16px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  .composer textarea { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: var(--text); font: inherit;
+                       padding: 9px 0; max-height: 120px; }
+  .composer textarea::placeholder { color: var(--faint); }
+  .send { width: 40px; height: 40px; border-radius: 50%; background: var(--accent); display: grid; place-items: center; flex: none; }
+  .send svg { width: 18px; height: 18px; }
+
+  /* ---- status ---- */
+  .rows { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); overflow: hidden; }
+  .r { display: flex; align-items: center; gap: 12px; padding: 13px 16px; border-top: 1px solid var(--line); }
+  .r:first-child { border-top: 0; }
+  .r .grow { flex: 1; min-width: 0; }
+  .r .k { font-weight: 550; text-transform: capitalize; }
+  .r .v { color: var(--muted); font-size: 13.5px; word-break: break-word; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
+  .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(124,198,141,.5); } .dot.error { background: var(--high); }
+  .dot.not_configured { background: var(--normal); }
+  .num { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; white-space: nowrap; }
+  .meter { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; margin-top: 12px; }
+  .meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), #f3a37c); border-radius: 99px; }
+  .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 14px; }
+  .stat { background: var(--surface-2); border-radius: var(--r-sm); padding: 10px 12px; }
+  .stat .n { font-size: 20px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .l { font-size: 12.5px; color: var(--muted); }
+  .note { color: var(--muted); font-size: 14px; margin-top: 8px; }
+
+  input.field { width: 100%; font: inherit; padding: 13px 16px; border-radius: var(--r-md); border: 1px solid var(--line);
+                background: var(--surface-2); color: var(--text); margin: 12px 0; outline: 0; }
+  input.field:focus { border-color: var(--accent); }
+
+  /* ---- bottom nav ---- */
+  nav { position: fixed; left: 0; right: 0; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 6; display: flex; justify-content: center; pointer-events: none; }
+  nav .bar { pointer-events: auto; display: flex; gap: 4px; padding: 6px; border-radius: 30px; background: rgba(27,26,24,.88);
+             backdrop-filter: blur(18px) saturate(1.4); -webkit-backdrop-filter: blur(18px) saturate(1.4);
+             border: 1px solid var(--line); box-shadow: 0 12px 34px rgba(0,0,0,.5); }
+  nav button { width: 78px; height: 58px; border-radius: 24px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+               gap: 3px; color: var(--muted); font-size: 12px; font-weight: 550; position: relative; }
+  nav button svg { width: 22px; height: 22px; }
+  nav button.on { background: var(--surface-2); color: var(--text); }
+  nav .badge { position: absolute; top: 6px; right: 18px; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 99px;
+               background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 700; display: none; place-items: center; }
+  nav .badge.show { display: grid; }
 </style>
 </head>
 <body>
-<header><h1 id="heading">Inbox</h1><span class="muted" id="sub"></span></header>
-<main id="view"></main>
-<nav>
-  <button data-tab="inbox" class="on">Inbox</button>
-  <button data-tab="brief">Brief</button>
-  <button data-tab="ask">Ask</button>
-  <button data-tab="status">Status</button>
-</nav>
+<div class="wrap">
+  <div class="topbar">
+    <span></span>
+    <div class="orb" id="orb" aria-hidden="true">
+      <svg viewBox="0 0 32 32"><defs><radialGradient id="g" cx="40%" cy="35%"><stop offset="0" stop-color="#f6a27f"/><stop offset="1" stop-color="#d9603a"/></radialGradient></defs>
+        <path fill="url(#g)" d="M16 3c.9 6.4 3.8 9.9 10 11-6.2 1.1-9.1 4.6-10 11-.9-6.4-3.8-9.9-10-11 6.2-1.1 9.1-4.6 10-11z"/></svg>
+    </div>
+    <button class="round" id="refresh" title="Refresh" aria-label="Refresh">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+    </button>
+  </div>
+  <div class="titles" id="titles"></div>
+  <div class="sub" id="sub"></div>
+  <main id="view"></main>
+</div>
+<div class="composer" id="composer" hidden><div class="wrap"><div class="box">
+  <textarea id="q" rows="1" placeholder="Ask about your day…"></textarea>
+  <button class="send" id="send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="#1a0f0a" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>
+</div></div></div>
+<nav><div class="bar">
+  <button data-tab="inbox"><span class="badge" id="badge"></span>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 13l2.5-7.5A2 2 0 0 1 8.4 4h7.2a2 2 0 0 1 1.9 1.5L20 13v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z"/><path d="M4 13h4.5l1.5 2.5h4l1.5-2.5H20"/></svg>Inbox</button>
+  <button data-tab="brief">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>Brief</button>
+  <button data-tab="ask">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/></svg>Ask</button>
+  <button data-tab="status">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Status</button>
+</div></nav>
 <script>
 // Everything from the server is rendered with textContent: email subjects are untrusted.
-const $view = document.getElementById("view");
+const $view = document.getElementById("view"), $titles = document.getElementById("titles"), $sub = document.getElementById("sub");
+const $orb = document.getElementById("orb"), $composer = document.getElementById("composer");
 let tab = "inbox", showLow = false;
+const chat = JSON.parse(sessionStorage.getItem("chat") || "[]");
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
     if (k === "on") for (const [ev, fn] of Object.entries(v)) e.addEventListener(ev, fn);
     else if (k === "class") e.className = v;
+    else if (k === "style" || k.includes("-")) e.setAttribute(k, v);
     else e[k] = v;
   }
-  for (const k of kids.flat()) if (k != null) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+  for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
   return e;
 }
+function svg(html) { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; }  // constant markup only
+const ICON = {
+  check: '<svg viewBox="0 0 24 24" fill="none" stroke="#0f0e0d" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
+  bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
+  spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
+  plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>',
+  key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>',
+};
 
 const token = () => localStorage.getItem("apiToken");
-
-function renderLogin(msg) {
-  const input = el("input", { type: "password", placeholder: "API_TOKEN from the server's .env", autocomplete: "current-password" });
-  input.style.cssText = "width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text)";
-  const save = () => { if (input.value.trim()) { localStorage.setItem("apiToken", input.value.trim()); render(); } };
-  input.onkeydown = (e) => { if (e.key === "Enter") save(); };
-  $view.replaceChildren(el("div", { class: "card" }, el("div", { class: "title" }, "Enter your token"),
-    msg ? el("div", { class: "reason" }, msg) : null, input,
-    el("div", { class: "actions" }, el("button", { class: "primary", on: { click: save } }, "Save"))));
-}
-
 class NeedLogin extends Error {}
 
 async function api(path, opts = {}) {
   if (!token()) throw new NeedLogin("");
   const r = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + token(), "Content-Type": "application/json" } });
-  if (r.status === 401) { localStorage.removeItem("apiToken"); throw new NeedLogin("That token was wrong."); }
+  if (r.status === 401) { localStorage.removeItem("apiToken"); throw new NeedLogin("That token didn't work."); }
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new Error((data && data.detail) || ("HTTP " + r.status));
   return data;
 }
+const busy = (on) => $orb.classList.toggle("busy", on);
+const show = (...kids) => $view.replaceChildren(...kids.flat().filter(k => k != null && k !== false));
 
 function when(iso) {
   if (!iso) return "";
   const d = new Date(iso), now = new Date();
-  const sameDay = d.toDateString() === now.toDateString();
-  return sameDay ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-                 : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + " " +
-                   d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const t = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (d.toDateString() === now.toDateString()) return "Today " + t;
+  return d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" }) + ", " + t;
+}
+function greeting() {
+  const h = new Date().getHours();
+  return (h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening") + " · " +
+    new Date().toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 }
 
-const KIND = { email: "Email", event: "Calendar", pr: "PR", task: "Task" };
+function setTitles(main, alt) {
+  $titles.replaceChildren(el("h1", {}, main), ...(alt || []), el("span", { class: "spacer" }));
+}
 
-function itemCard(it) {
-  const card = el("div", { class: "card" });
+// ---- login ----
+function renderLogin(msg) {
+  setTitles("Welcome");
+  $sub.textContent = "Connect this device to your assistant.";
+  const input = el("input", { class: "field", type: "password", placeholder: "API token", autocomplete: "current-password" });
+  const save = () => { if (input.value.trim()) { localStorage.setItem("apiToken", input.value.trim()); render(); } };
+  input.onkeydown = (e) => { if (e.key === "Enter") save(); };
+  show(el("div", { class: "card" },
+    el("div", { class: "h" }, el("span", { class: "ico" }, svg(ICON.key)), "Enter your token"),
+    el("div", { class: "note" }, msg || "It's the API_TOKEN in the server's .env file. It stays on this device."),
+    input, el("div", { class: "btns" }, el("button", { class: "btn accent wide", on: { click: save } }, "Connect"))));
+  setTimeout(() => input.focus(), 50);
+}
+
+// ---- inbox ----
+const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task" };
+const LEVEL = { high: "Needs you", normal: "Worth a look", low: "Low priority" };
+
+function itemRow(it) {
+  const row = el("div", { class: "item" });
   const out = el("div");
-  const setStatus = async (s) => { await api(`/api/items/${it.id}/status`, { method: "POST", body: JSON.stringify({ status: s }) }); card.remove(); };
-  const actions = el("div", { class: "actions" },
-    it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener" }, el("button", {}, "Open")) : null,
-    el("button", { on: { click: () => setStatus("done") } }, "Done"),
-    el("button", { on: { click: () => setStatus("dismissed") } }, "Dismiss"));
+  const setStatus = async (s) => {
+    row.classList.add("leaving");
+    try { await api(`/api/items/${it.id}/status`, { method: "POST", body: JSON.stringify({ status: s }) }); setTimeout(() => { row.remove(); counts(); }, 250); }
+    catch (e) { row.classList.remove("leaving"); out.replaceChildren(el("div", { class: "reason" }, e.message)); }
+  };
+  const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
+  box.onclick = () => { box.classList.add("done"); setStatus("done"); };
+  const meta = it.kind === "email" ? it.meta.from : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : (it.meta && it.meta.repo) || "";
+  const btns = el("div", { class: "btns" },
+    it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: "btn primary" }, "Open") : null,
+    el("button", { class: "btn", on: { click: () => setStatus("done") } }, "Done"),
+    el("button", { class: "btn", on: { click: () => setStatus("dismissed") } }, "Dismiss"));
   if (it.kind === "pr" && it.meta.checks === "failing") {
-    const b = el("button", { class: "primary" }, "Suggest fix");
+    const b = el("button", { class: "btn accent" }, "Suggest fix");
     b.onclick = async () => {
-      b.disabled = true; b.textContent = "Thinking…";
+      b.disabled = true; b.textContent = "Thinking…"; busy(true);
       try { const s = await api(`/api/items/${it.id}/suggest-fix`, { method: "POST" }); out.replaceChildren(el("pre", { class: "code" }, s.content)); }
-      catch (e) { out.replaceChildren(el("p", { class: "reason" }, e.message)); }
-      b.disabled = false; b.textContent = "Suggest fix";
+      catch (e) { out.replaceChildren(el("div", { class: "reason" }, e.message)); }
+      b.disabled = false; b.textContent = "Suggest fix"; busy(false);
     };
-    actions.append(b);
+    btns.append(b);
   }
-  const meta = it.kind === "email" ? it.meta.from : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : "";
-  card.append(
-    el("div", { class: "row" }, el("span", { class: `pill p-${it.priority}` }, it.priority),
-       el("span", { class: "muted" }, KIND[it.kind] || it.kind), el("span", { class: "muted" }, meta || "")),
-    el("div", { class: "title" }, it.title),
-    el("div", { class: "reason" }, it.reason || ""),
-    actions, out);
-  return card;
+  const body = el("div", { class: "body", on: { click: () => row.classList.toggle("open") } },
+    el("div", { class: "t" }, it.title),
+    el("div", { class: "meta" }, el("span", { class: `lvl ${it.priority}` }, KIND[it.kind] || it.kind), meta ? " · " + meta : ""),
+    it.reason ? el("div", { class: "reason" }, it.reason) : null);
+  row.append(box, body, el("div", { class: "more" }, btns, out));
+  row.dataset.priority = it.priority;
+  return row;
 }
+
+function counts() {
+  document.querySelectorAll(".group").forEach(g => {
+    const n = g.querySelectorAll(".item:not(.leaving)").length;
+    if (!n) g.remove(); else g.querySelector(".section b").textContent = n;
+  });
+  const high = document.querySelectorAll('.item[data-priority="high"]:not(.leaving)').length;
+  setBadge(high);
+  if (!document.querySelector(".group")) show(emptyInbox());
+}
+function setBadge(n) {
+  const b = document.getElementById("badge"); b.textContent = n; b.classList.toggle("show", n > 0);
+  if (navigator.setAppBadge) (n ? navigator.setAppBadge(n) : navigator.clearAppBadge()).catch(() => {});
+}
+const emptyInbox = () => el("div", { class: "empty" }, el("div", { class: "big" }, "All clear"), "Nothing needs you right now.");
 
 async function renderInbox() {
+  const t1 = el("button", { class: "tab2" + (showLow ? "" : " on") }, "Active");
+  const t2 = el("button", { class: "tab2" + (showLow ? " on" : "") }, "Everything");
+  t1.onclick = () => { showLow = false; render(); }; t2.onclick = () => { showLow = true; render(); };
+  $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
+  $sub.textContent = greeting();
   const items = await api(`/api/items?min_priority=${showLow ? "low" : "normal"}`);
-  const toggle = el("button", { on: { click: () => { showLow = !showLow; render(); } } }, showLow ? "Hide low priority" : "Show low priority");
-  const pollBtn = el("button", {}, "Check now");
-  pollBtn.onclick = async () => { pollBtn.disabled = true; pollBtn.textContent = "Checking…"; await api("/api/poll", { method: "POST" }).catch(() => {}); render(); };
-  $view.replaceChildren(el("div", { class: "actions" }, pollBtn, toggle),
-    ...(items.length ? items.map(itemCard) : [el("div", { class: "card muted" }, "Nothing needs you right now.")]));
-  const high = items.filter(i => i.priority === "high").length;
-  document.getElementById("sub").textContent = `${high} high`;
-  if (navigator.setAppBadge) (high ? navigator.setAppBadge(high) : navigator.clearAppBadge()).catch(() => {});
+  const groups = ["high", "normal", "low"].map(p => [p, items.filter(i => i.priority === p)]).filter(([, l]) => l.length);
+  show(...(groups.length ? groups.map(([p, l]) => el("div", { class: "group" },
+      el("div", { class: "section" }, LEVEL[p], el("b", {}, l.length)), el("div", { class: "list" }, l.map(itemRow))))
+    : [emptyInbox()]));
+  setBadge(items.filter(i => i.priority === "high").length);
+}
+
+// ---- brief ----
+function inline(text) {  // **bold** → <strong>, safely
+  return text.split(/(\*\*[^*]+\*\*)/).map(p => /^\*\*[^*]+\*\*$/.test(p) ? el("strong", {}, p.slice(2, -2)) : p);
+}
+function briefBubbles(content) {
+  const blocks = [];
+  let cur = null;
+  for (const raw of content.split("\n")) {
+    const line = raw.trim();
+    const head = line.match(/^(?:#+\s*)?\*\*([^*]+)\*\*:?\s*(.*)$/) || line.match(/^#+\s*(.+)$/);
+    if (head && (head[2] === undefined || head[2] === "" || line.startsWith("**"))) {
+      cur = { label: head[1].replace(/:$/, ""), lines: [] }; blocks.push(cur);
+      if (head[2]) cur.lines.push(head[2]);
+    } else if (line) { if (!cur) { cur = { label: "", lines: [] }; blocks.push(cur); } cur.lines.push(line); }
+  }
+  return blocks.map(b => {
+    const bullets = b.lines.filter(l => /^[-*•]\s+/.test(l));
+    const kids = [];
+    if (b.label) kids.push(el("span", { class: "lbl" }, b.label));
+    if (bullets.length === b.lines.length && bullets.length) kids.push(el("ul", {}, bullets.map(l => el("li", {}, inline(l.replace(/^[-*•]\s+/, ""))))));
+    else kids.push(...inline(b.lines.join("\n")));
+    return el("div", { class: "bubble bot" }, kids);
+  });
 }
 
 async function renderBrief() {
+  setTitles("Brief");
+  $sub.textContent = greeting();
   const b = await api("/api/brief/latest");
-  const runBtn = el("button", { class: "primary" }, "Write a new brief");
+  const runBtn = el("button", { class: "btn" }, b ? "Write a fresh one" : "Write my brief");
   runBtn.onclick = async () => {
-    runBtn.disabled = true; runBtn.textContent = "Writing…";
+    runBtn.disabled = true; runBtn.textContent = "Writing…"; busy(true);
+    $view.querySelector(".thread")?.append(el("div", { class: "bubble bot" }, el("span", { class: "typing" }, el("i"), el("i"), el("i"))));
     try { await api("/api/brief/run", { method: "POST" }); } catch (e) { alert(e.message); }
-    render();
+    busy(false); render();
   };
-  $view.replaceChildren(el("div", { class: "actions" }, runBtn),
-    b ? el("div", { class: "card" }, el("div", { class: "muted" }, when(b.ts) + (b.used_llm ? "" : " · plain digest")),
-          el("div", { class: "prose" }, b.content))
-      : el("div", { class: "card muted" }, "No brief yet."));
+  show(b
+    ? el("div", { class: "thread" }, el("div", { class: "stamp" }, when(b.ts) + (b.used_llm ? "" : " · plain digest")), ...briefBubbles(b.content))
+    : el("div", { class: "empty" }, el("div", { class: "big" }, "No brief yet"), "Your morning brief shows up here."),
+    el("div", { class: "btns", style: "margin-top:16px" }, runBtn));
 }
 
+// ---- ask ----
+function saveChat() { sessionStorage.setItem("chat", JSON.stringify(chat.slice(-30))); }
 function renderAsk() {
   if (!token()) throw new NeedLogin("");
-  const q = el("textarea", { rows: 3, placeholder: "What's my afternoon look like? Anything I'm forgetting?" });
-  const out = el("div");
-  const go = el("button", { class: "primary" }, "Ask");
-  go.onclick = async () => {
-    if (!q.value.trim()) return;
-    go.disabled = true; go.textContent = "Thinking…";
-    try { const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ question: q.value }) });
-          out.replaceChildren(el("div", { class: "card prose" }, r.answer)); }
-    catch (e) { out.replaceChildren(el("div", { class: "card reason" }, e.message)); }
-    go.disabled = false; go.textContent = "Ask";
+  setTitles("Ask");
+  $sub.textContent = "Answers come from your inbox, calendar, PRs and tasks.";
+  const thread = el("div", { class: "thread" });
+  const draw = () => {
+    thread.replaceChildren(...chat.map(m => el("div", { class: "bubble " + (m.me ? "me" : "bot") }, m.text)));
+    if (!chat.length) thread.append(el("div", { class: "bubble bot" }, "What do you want to know about your day?"),
+      el("div", { class: "suggest" }, ["What's my afternoon look like?", "Anything I'm forgetting?", "Which emails need a reply?"]
+        .map(s => el("button", { class: "chip", on: { click: () => send(s) } }, s))));
   };
-  $view.replaceChildren(q, el("div", { class: "actions" }, go), out);
+  const q = document.getElementById("q"), go = document.getElementById("send");
+  const send = async (text) => {
+    text = (text || "").trim(); if (!text || go.disabled) return;
+    q.value = ""; q.style.height = "";
+    chat.push({ me: true, text }); draw();
+    const wait = el("div", { class: "bubble bot" }, el("span", { class: "typing" }, el("i"), el("i"), el("i")));
+    thread.append(wait); scrollDown();
+    go.disabled = true; busy(true);
+    try { const r = await api("/api/ask", { method: "POST", body: JSON.stringify({ question: text }) }); chat.push({ me: false, text: r.answer }); }
+    catch (e) { chat.push({ me: false, text: "Sorry, that didn't work: " + e.message }); }
+    saveChat(); go.disabled = false; busy(false); draw(); scrollDown();
+  };
+  go.onclick = () => send(q.value);
+  q.onkeydown = (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(q.value); } };
+  q.oninput = () => { q.style.height = ""; q.style.height = Math.min(q.scrollHeight, 120) + "px"; };
+  draw();
+  const clear = chat.length ? el("button", { class: "btn", style: "margin-top:14px", on: { click: () => { chat.length = 0; saveChat(); render(); } } }, "New conversation") : null;
+  show(thread, clear);
+  scrollDown();
 }
+const scrollDown = () => requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 
+// ---- status ----
 async function renderStatus() {
+  setTitles("Status");
   const s = await api("/api/status");
-  const src = el("table", {}, el("tr", {}, el("th", {}, "Source"), el("th", {}, "State"), el("th", {}, "Detail")),
-    s.sources.map(r => el("tr", {}, el("td", {}, r.source), el("td", { class: "state-" + r.state }, r.state), el("td", {}, r.detail))));
-  const use = el("table", {}, el("tr", {}, el("th", {}, "Purpose"), el("th", {}, "Model"), el("th", {}, "Calls"), el("th", {}, "Tokens in/out")),
-    s.llm_usage_7d.map(r => el("tr", {}, el("td", {}, r.purpose), el("td", {}, r.model), el("td", {}, `${r.ok}/${r.calls}`),
-      el("td", {}, `${r.input_tokens}/${r.output_tokens}`))));
-  $view.replaceChildren(
+  $sub.textContent = `Checks every ${s.poll_minutes} min · brief at ${s.brief_time}`;
+  const pct = Math.min(100, Math.round(100 * s.llm_calls_today / Math.max(1, s.llm_daily_limit)));
+  const tot = s.llm_usage_7d.reduce((a, r) => ({ calls: a.calls + r.calls, inp: a.inp + r.input_tokens, out: a.out + r.output_tokens }), { calls: 0, inp: 0, out: 0 });
+  const k = (n) => n >= 10000 ? Math.round(n / 1000) + "k" : n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n);
+  show(
+    el("div", { class: "card" },
+      el("div", { class: "h" }, el("span", { class: "ico" }, svg(ICON.spark)), "Claude today", el("span", { class: "spacer", style: "flex:1" }),
+        el("span", { class: "num" }, `${s.llm_calls_today} / ${s.llm_daily_limit}`)),
+      el("div", { class: "meter" }, el("i", { style: `width:${pct}%` })),
+      el("div", { class: "stats" },
+        el("div", { class: "stat" }, el("div", { class: "n" }, tot.calls), el("div", { class: "l" }, "calls, 7 days")),
+        el("div", { class: "stat" }, el("div", { class: "n" }, k(tot.inp)), el("div", { class: "l" }, "tokens in")),
+        el("div", { class: "stat" }, el("div", { class: "n" }, k(tot.out)), el("div", { class: "l" }, "tokens out")))),
+    el("div", { class: "section" }, "Sources", el("b", {}, s.sources.length || "")),
+    s.sources.length ? el("div", { class: "rows" }, s.sources.map(r => el("div", { class: "r" },
+        el("span", { class: "dot " + r.state }),
+        el("div", { class: "grow" }, el("div", { class: "k" }, r.source.replace(/_/g, " ")), el("div", { class: "v" }, r.detail || r.state)))))
+      : el("div", { class: "card note" }, "Not checked yet."),
+    s.llm_usage_7d.length ? el("div", { class: "section" }, "Usage by purpose") : null,
+    s.llm_usage_7d.length ? el("div", { class: "rows" }, s.llm_usage_7d.map(r => el("div", { class: "r" },
+        el("div", { class: "grow" }, el("div", { class: "k" }, r.purpose), el("div", { class: "v" }, r.model)),
+        el("span", { class: "num" }, `${r.ok}/${r.calls} · ${k(r.input_tokens)}/${k(r.output_tokens)}`)))) : null,
     await notificationsCard(s.push_devices),
-    el("div", { class: "card" }, el("div", { class: "title" }, `Claude calls today: ${s.llm_calls_today} of ${s.llm_daily_limit}`),
-      el("div", { class: "muted" }, `Checks every ${s.poll_minutes} min · brief at ${s.brief_time} (${s.timezone})`)),
-    el("div", { class: "card" }, el("div", { class: "title" }, "Sources"), s.sources.length ? src : el("div", { class: "muted" }, "Not polled yet.")),
-    el("div", { class: "card" }, el("div", { class: "title" }, "Claude usage, last 7 days"), s.llm_usage_7d.length ? use : el("div", { class: "muted" }, "No calls yet.")),
-    el("div", { class: "actions" }, el("button", { on: { click: () => { localStorage.removeItem("apiToken"); location.reload(); } } }, "Change token")));
+    el("div", { class: "btns", style: "margin-top:8px" }, el("button", { class: "btn", on: { click: () => { localStorage.removeItem("apiToken"); location.reload(); } } }, "Change token")));
 }
 
 // ---- notifications (web push) ----
@@ -206,7 +437,6 @@ function b64ToBytes(b64) {
   const s = atob((b64 + "=".repeat((4 - b64.length % 4) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
   return Uint8Array.from(s, c => c.charCodeAt(0));
 }
-
 async function currentSubscription() {
   if (!("serviceWorker" in navigator) || !("PushManager" in window)) return null;
   const reg = await Promise.race([navigator.serviceWorker.ready, new Promise(r => setTimeout(() => r(null), 3000))]);
@@ -214,21 +444,21 @@ async function currentSubscription() {
 }
 
 async function notificationsCard(devices) {
-  const card = el("div", { class: "card" }, el("div", { class: "title" }, "Notifications"));
-  const note = (t) => card.append(el("div", { class: "reason" }, t));
+  const card = el("div", { class: "card" }, el("div", { class: "h" }, el("span", { class: "ico" }, svg(ICON.bell)), "Notifications"));
+  const note = (t) => card.append(el("div", { class: "note" }, t));
   if (!window.isSecureContext) { note("Needs the HTTPS address of this app."); return card; }
   if (isiOS && !standalone) { note("On iPhone: tap Share → Add to Home Screen, then open Assistant from your Home Screen to turn notifications on."); return card; }
   if (!("PushManager" in window) || !("Notification" in window)) { note("This browser can't receive push notifications."); return card; }
 
   const sub = await currentSubscription();
   const on = sub && Notification.permission === "granted";
-  note(on ? `On for this device. ${devices} device${devices === 1 ? "" : "s"} subscribed.`
+  note(on ? `On for this device · ${devices} device${devices === 1 ? "" : "s"} subscribed`
           : Notification.permission === "denied" ? "Blocked. Turn them on in Settings → Notifications → Assistant."
           : "Off for this device.");
-  const out = el("div", { class: "reason" });
-  const actions = el("div", { class: "actions" });
+  const out = el("div", { class: "note" });
+  const actions = el("div", { class: "btns", style: "margin-top:12px" });
   if (!on && Notification.permission !== "denied") {
-    const b = el("button", { class: "primary" }, "Enable notifications");
+    const b = el("button", { class: "btn accent wide" }, "Enable notifications");
     b.onclick = async () => {
       b.disabled = true;
       try {
@@ -245,9 +475,9 @@ async function notificationsCard(devices) {
     actions.append(b);
   }
   if (on) {
-    const t = el("button", {}, "Send test");
-    t.onclick = async () => { const r = await api("/api/push/test", { method: "POST" }); out.textContent = `Sent to ${r.sent} device(s).`; };
-    const off = el("button", {}, "Turn off");
+    const t = el("button", { class: "btn wide" }, "Send test");
+    t.onclick = async () => { const r = await api("/api/push/test", { method: "POST" }); out.textContent = `Sent to ${r.sent} device${r.sent === 1 ? "" : "s"}.`; };
+    const off = el("button", { class: "btn wide" }, "Turn off");
     off.onclick = async () => {
       await api("/api/push/unsubscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
       await sub.unsubscribe(); render();
@@ -258,18 +488,27 @@ async function notificationsCard(devices) {
   return card;
 }
 
+// ---- shell ----
 async function render() {
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("on", b.dataset.tab === tab));
-  document.getElementById("heading").textContent = { inbox: "Inbox", brief: "Brief", ask: "Ask", status: "Status" }[tab];
-  document.getElementById("sub").textContent = "";
+  const isChat = tab === "ask" && !!token();
+  $composer.hidden = !isChat; document.body.classList.toggle("chat", isChat);
+  $sub.textContent = "";
+  busy(true);
   try { await ({ inbox: renderInbox, brief: renderBrief, ask: renderAsk, status: renderStatus })[tab](); }
   catch (e) {
-    if (e instanceof NeedLogin) renderLogin(e.message);
-    else $view.replaceChildren(el("div", { class: "card reason" }, e.message));
+    if (e instanceof NeedLogin) { $composer.hidden = true; document.body.classList.remove("chat"); renderLogin(e.message); }
+    else show(el("div", { class: "card note" }, e.message));
   }
+  busy(false);
 }
 
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; render(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; window.scrollTo(0, 0); render(); });
+document.getElementById("refresh").onclick = async (e) => {
+  const b = e.currentTarget; b.disabled = true; busy(true);
+  if (tab === "inbox") await api("/api/poll", { method: "POST" }).catch(() => {});
+  b.disabled = false; render();
+};
 const wanted = new URLSearchParams(location.search).get("tab");  // set by notification taps
 if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
