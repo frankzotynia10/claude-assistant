@@ -34,16 +34,15 @@
   .wrap { max-width: 640px; margin: 0 auto; padding: 0 18px; }
 
   /* ---- top bar ---- */
-  .topbar { display: grid; grid-template-columns: 44px 1fr 44px; align-items: center; padding: 10px 0 4px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 4px; }
   .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface); display: grid; place-items: center;
            border: 1px solid var(--line); }
   .round svg { width: 20px; height: 20px; }
   .round:active { background: var(--surface-2); }
-  .orb { justify-self: center; width: 54px; height: 54px; border-radius: 50%; display: grid; place-items: center;
-         background: radial-gradient(circle at 50% 40%, #2a2622, #171513); border: 1px solid var(--line);
-         box-shadow: 0 6px 24px rgba(232,116,79,.12); }
-  .orb svg { width: 30px; height: 30px; }
-  .orb.busy svg { animation: pulse 1.4s ease-in-out infinite; }
+  .brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
+  .brand .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent);
+                box-shadow: 0 0 0 4px rgba(232,116,79,.16); }
+  .brand.busy .dot { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(.86); opacity: .7; } }
   .titles { display: flex; align-items: baseline; gap: 18px; margin: 14px 0 6px; }
   .titles h1 { font-size: 28px; line-height: 1.1; letter-spacing: -.02em; margin: 0; font-weight: 650; }
@@ -175,11 +174,7 @@
 <body>
 <div class="wrap">
   <div class="topbar">
-    <span></span>
-    <div class="orb" id="orb" aria-hidden="true">
-      <svg viewBox="0 0 32 32"><defs><radialGradient id="g" cx="40%" cy="35%"><stop offset="0" stop-color="#f6a27f"/><stop offset="1" stop-color="#d9603a"/></radialGradient></defs>
-        <path fill="url(#g)" d="M16 3c.9 6.4 3.8 9.9 10 11-6.2 1.1-9.1 4.6-10 11-.9-6.4-3.8-9.9-10-11 6.2-1.1 9.1-4.6 10-11z"/></svg>
-    </div>
+    <div class="brand" id="orb"><span class="dot" aria-hidden="true"></span>Assistant</div>
     <button class="round" id="refresh" title="Refresh" aria-label="Refresh">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
     </button>
