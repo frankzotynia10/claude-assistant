@@ -588,7 +588,6 @@ async function notificationsCard(devices) {
   note(on ? `On for this device · ${devices} device${devices === 1 ? "" : "s"} subscribed`
           : denied ? "Blocked. Turn them on in Settings → Notifications → Assistant." : "Off for this device.");
   const out = el("div", { class: "note" });
-  const actions = el("div", { class: "btns", style: "margin-top:12px" });
   sw.onclick = async () => {
     sw.disabled = true;
     try {
@@ -608,12 +607,7 @@ async function notificationsCard(devices) {
       render();
     } catch (e) { out.textContent = e.message; setSwitch(on, false); }
   };
-  if (on) {
-    const t = el("button", { class: "btn" }, "Send test");
-    t.onclick = async () => { const r = await api("/api/push/test", { method: "POST" }); out.textContent = `Sent to ${r.sent} device${r.sent === 1 ? "" : "s"}.`; };
-    actions.append(t);
-  }
-  card.append(...[actions.childNodes.length ? actions : null, out].filter(Boolean));
+  card.append(out);
   return card;
 }
 
