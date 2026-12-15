@@ -70,6 +70,21 @@ def test_conflicts_across_calendars():
     assert rule_priority(events[3], cfg(), TODAY, c)[0] == "ignore"
 
 
+def test_hidden_event_titles():
+    c = cfg(ignore_event_titles=["Lunch", "block out"])
+    lunch = ev(1, "2026-12-14T17:00:00+00:00", "2026-12-14T18:00:00+00:00")
+    lunch["title"] = "LUNCH"
+    block = ev(2, "2026-12-14T17:30:00+00:00", "2026-12-14T19:00:00+00:00")
+    block["title"] = " Block  Out "
+    meeting = ev(3, "2026-12-14T17:30:00+00:00", "2026-12-14T18:00:00+00:00")
+    meeting["title"] = "Lunch with Dana"
+    conflicts = find_conflicts([lunch, block, meeting], c)
+    assert conflicts == {}  # hidden events don't make conflicts
+    assert rule_priority(lunch, c, TODAY, conflicts) == ("ignore", "Hidden event title")
+    assert rule_priority(block, c, TODAY, conflicts)[0] == "ignore"
+    assert rule_priority(meeting, c, TODAY, conflicts)[0] == "normal"  # only whole titles match
+
+
 # ---- parsing ----------------------------------------------------------------
 
 def test_parse_when():

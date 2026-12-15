@@ -34,6 +34,8 @@ class RulesConfig(BaseModel):
     vip_senders: list[str] = Field(default_factory=list)
     ignore_senders: list[str] = Field(default_factory=list)
     ignore_newsletters: bool = True
+    # Calendar events hidden everywhere (whole title, any case), e.g. ["lunch", "block out"].
+    ignore_event_titles: list[str] = Field(default_factory=list)
     low_priority_pr_authors: list[str] = Field(
         default_factory=lambda: ["dependabot[bot]", "renovate[bot]"]
     )

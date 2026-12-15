@@ -37,11 +37,20 @@ def _matches(sender: str, patterns: list[str]) -> bool:
     return any(p.strip().lower() in s for p in patterns if p.strip())
 
 
-def find_conflicts(events: list[dict]) -> dict[int, list[str]]:
+def _norm(title: str) -> str:
+    return " ".join((title or "").lower().split())
+
+
+def hidden_event(title: str, cfg: Config) -> bool:
+    return _norm(title) in {_norm(t) for t in cfg.rules.ignore_event_titles}
+
+
+def find_conflicts(events: list[dict], cfg: Config | None = None) -> dict[int, list[str]]:
     """Overlapping timed events you're attending and marked busy for, across all calendars."""
     live = [
         e for e in events
-        if not e["meta"].get("all_day") and e["meta"].get("busy", True)
+        if not (cfg and hidden_event(e["title"], cfg))
+        and not e["meta"].get("all_day") and e["meta"].get("busy", True)
         and not e["meta"].get("cancelled") and e["meta"].get("response") != "declined"
     ]
     live.sort(key=lambda e: e["meta"]["start"])
@@ -71,6 +80,8 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
             return "ignore", "Newsletter or bulk mail"
         return None, ""
     if kind == "event":
+        if hidden_event(item["title"], cfg):
+            return "ignore", "Hidden event title"
         if meta.get("cancelled") or meta.get("response") == "declined":
             return "ignore", "Cancelled or declined"
         if item["id"] in conflicts:
@@ -138,7 +149,7 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     """Triage open items and return the high-priority ones not yet alerted."""
     today = now.astimezone(ZoneInfo(cfg.timezone)).date()
     items = db.q("SELECT * FROM items WHERE status='new'")
-    conflicts = find_conflicts([i for i in items if i["kind"] == "event"])
+    conflicts = find_conflicts([i for i in items if i["kind"] == "event"], cfg)
     undecided = []
     for it in items:
         p, reason = rule_priority(it, cfg, today, conflicts)
