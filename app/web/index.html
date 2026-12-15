@@ -171,6 +171,7 @@
   .r:first-child { border-top: 0; }
   .r .grow { flex: 1; min-width: 0; }
   .r .k { font-weight: 550; text-transform: capitalize; }
+  .r .grow .one { white-space: nowrap; word-break: normal; overflow: hidden; text-overflow: ellipsis; }
   .r .v { color: var(--muted); font-size: 13.5px; word-break: break-word; }
   .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--faint); }
   .dot.ok { background: var(--ok); box-shadow: 0 0 10px rgba(124,198,141,.5); } .dot.error { background: var(--high); }
@@ -488,7 +489,7 @@ function counts() {
   });
   const high = document.querySelectorAll('.item[data-priority="high"]:not(.leaving)').length;
   setBadge(high);
-  if (!document.querySelector(".group")) showLow ? render() : show(emptyInbox());
+  if (!document.querySelector(".group")) show(emptyInbox());
 }
 function setBadge(n) {
   const b = document.getElementById("badge"); b.textContent = n; b.classList.toggle("show", n > 0);
@@ -496,40 +497,20 @@ function setBadge(n) {
 }
 const emptyInbox = () => el("div", { class: "empty" }, el("div", { class: "big" }, "All clear"), "Nothing needs you right now.");
 
-let allMarked = false;
-function markedSection(m) {  // at the end of Everything: what you marked not important
-  if (!m.feedback.length) return null;
-  const rows = allMarked ? m.feedback : m.feedback.slice(0, 10);
-  return el("div", {},
-    el("div", { class: "section" }, "Not important", el("b", {}, m.feedback.length)),
-    el("div", { class: "rows" }, rows.map(f => {
-      const b = el("button", { class: "btn", style: "flex:none", "aria-label": "Put back " + f.subject }, "Put back");
-      b.onclick = async () => {
-        b.disabled = true;
-        try { await api(`/api/memory/feedback/${f.id}`, { method: "DELETE" }); } catch (e) { alert(e.message); }
-        render();
-      };
-      return el("div", { class: "r" }, el("div", { class: "grow" }, el("div", { class: "k plain" }, f.subject || "(no subject)"), el("div", { class: "v" }, f.sender || KIND[f.kind] || "")), b);
-    })),
-    rows.length < m.feedback.length ? el("button", { class: "btn", style: "margin-top:12px", on: { click: () => { allMarked = true; render(); } } }, `Show all ${m.feedback.length}`) : null,
-    m.muted.length ? el("div", { class: "card note" }, "Always skipped now: " + m.muted.join(", ")) : null);
-}
-
 async function renderInbox() {
   const t1 = el("button", { class: "tab2" + (showLow ? "" : " on") }, "Active");
   const t2 = el("button", { class: "tab2" + (showLow ? " on" : "") }, "Everything");
   t1.onclick = () => { showLow = false; render(); }; t2.onclick = () => { showLow = true; render(); };
   $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
   $sub.textContent = greeting();
-  const [all, reminders, saved] = await Promise.all([api(`/api/items?min_priority=${showLow ? "low" : "normal"}`), api("/api/reminders"),
-    showLow ? api("/api/memory") : null]);
+  const [all, reminders] = await Promise.all([api(`/api/items?min_priority=${showLow ? "low" : "normal"}`), api("/api/reminders")]);
   const items = all.filter(i => i.kind !== "reminder");  // those are in the Reminders section
   const groups = ["high", "normal", "low"].map(p => [p, items.filter(i => i.priority === p)]).filter(([, l]) => l.length);
   const group = (title, rows) => el("div", { class: "group" },
     el("div", { class: "section" }, title, el("b", {}, rows.length)), el("div", { class: "list" }, rows));
   const sections = groups.map(([p, l]) => group(LEVEL[p], l.map(itemRow)));
   if (reminders.length) sections.unshift(group("Reminders", reminders.map(reminderRow)));
-  show(...(sections.length ? sections : [emptyInbox()]), saved && markedSection(saved));
+  show(...(sections.length ? sections : [emptyInbox()]));
   setBadge(items.filter(i => i.priority === "high").length + reminders.filter(r => r.due).length);
 }
 
@@ -663,6 +644,25 @@ function renderAsk() {
   show(thread, clear);
   scrollDown();
 }
+let allMarked = false;
+function markedSection(m) {  // what you marked not important
+  if (!m.feedback.length) return null;
+  const rows = allMarked ? m.feedback : m.feedback.slice(0, 10);
+  return el("div", {},
+    el("div", { class: "section" }, "Not important", el("b", {}, m.feedback.length)),
+    el("div", { class: "rows" }, rows.map(f => {
+      const b = el("button", { class: "btn", style: "flex:none", "aria-label": "Put back " + f.subject }, "Put back");
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await api(`/api/memory/feedback/${f.id}`, { method: "DELETE" }); } catch (e) { alert(e.message); }
+        render();
+      };
+      return el("div", { class: "r" }, el("div", { class: "grow" }, el("div", { class: "k plain one" }, f.subject || "(no subject)"), el("div", { class: "v one" }, f.sender || KIND[f.kind] || "")), b);
+    })),
+    rows.length < m.feedback.length ? el("button", { class: "btn", style: "margin-top:12px", on: { click: () => { allMarked = true; render(); } } }, `Show all ${m.feedback.length}`) : null,
+    m.muted.length ? el("div", { class: "card note" }, "Always skipped now: " + m.muted.join(", ")) : null);
+}
+
 async function renderMemory() {
   $sub.textContent = "What the assistant keeps. Tap × to remove something.";
   const m = await api("/api/memory");
@@ -679,7 +679,8 @@ async function renderMemory() {
     })) : el("div", { class: "card note" }, empty)];
   show(
     list("Reminders", "reminders", m.reminders.map(r => [r.id, r.text, r.when]), "None set. Try “remind me tomorrow at 9 to call Dana” in Ask."),
-    list("Facts", "facts", m.facts.map(f => [f.id, f.text]), "None saved. Try “remember that I'm off on Fridays” in Ask."));
+    list("Facts", "facts", m.facts.map(f => [f.id, f.text]), "None saved. Try “remember that I'm off on Fridays” in Ask."),
+    markedSection(m));
 }
 const scrollDown = () => requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 

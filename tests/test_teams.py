@@ -162,3 +162,8 @@ def test_chat_read_directly(tmp_path):
 
 def test_failed_teams_read_changes_nothing():
     assert RelayBody(emails=[]).me is None  # ingest skips Teams entirely
+
+
+def test_teams_ids_are_not_shown():
+    from app.sources.relay import _plain
+    assert _plain("<p>Sam commented: 29:1B-Ab3dEfGhIjKlMnOpQrStUvWx_yz Done at 8:30</p>") == "Sam commented: Done at 8:30"

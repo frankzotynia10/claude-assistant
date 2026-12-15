@@ -21,6 +21,7 @@ from .base import Item, parse_when
 MAIL_SOURCE = "outlook_mail"
 CAL_SOURCE = "outlook_calendar"
 TEAMS_SOURCE = "teams"
+TEAMS_ID = re.compile(r"(?<![\w:])(?:8|28|29):[\w:.-]{20,}")  # some apps put these in their messages
 KEEP_MESSAGES = 6  # shown per chat
 KEEP_SEEN = 120  # message ids remembered per chat, more than one relay can carry
 
@@ -200,8 +201,9 @@ def _sent(m: RelayMessage, tz: ZoneInfo) -> str:
 
 
 def _plain(text: str | None) -> str:
-    """Message text without markup. A long message can be cut off in the middle of a tag."""
-    return " ".join(html.unescape(re.sub(r"</?[a-zA-Z][^>]*(?:>|$)", " ", text or "")).split())
+    """Message text without markup or Teams' own user ids. A long message can be cut off mid-tag."""
+    text = html.unescape(re.sub(r"</?[a-zA-Z][^>]*(?:>|$)", " ", text or ""))
+    return " ".join(TEAMS_ID.sub(" ", text).split())
 
 
 def teams_items(body: RelayBody, tz: ZoneInfo, stored: dict[str, dict]) -> tuple[list[Item], list[str]]:
