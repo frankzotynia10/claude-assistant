@@ -23,7 +23,7 @@
     --nav-h: 74px;
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { background: var(--bg); }
+  html, body { background: var(--bg); overscroll-behavior-y: contain; }
   body { margin: 0; color: var(--text); font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
          -webkit-font-smoothing: antialiased; min-height: 100vh;
          padding: env(safe-area-inset-top) 0 calc(var(--nav-h) + 24px + env(safe-area-inset-bottom)); }
@@ -34,7 +34,7 @@
   .wrap { max-width: 640px; margin: 0 auto; padding: 0 18px; }
 
   /* ---- top bar ---- */
-  .topbar { display: flex; align-items: center; justify-content: space-between; padding: 10px 0 4px; }
+  .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 10px 0 4px; }
   .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface); display: grid; place-items: center;
            border: 1px solid var(--line); }
   .round svg { width: 20px; height: 20px; }
@@ -44,6 +44,15 @@
                 box-shadow: 0 0 0 4px rgba(232,116,79,.16); }
   .brand.busy .dot { animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { transform: scale(.86); opacity: .7; } }
+  /* pull to refresh */
+  .ptr { position: fixed; top: calc(env(safe-area-inset-top) + 6px); left: 50%; z-index: 30; width: 40px; height: 40px;
+         margin-left: -20px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-2);
+         border: 1px solid var(--line); color: var(--accent); opacity: 0; pointer-events: none;
+         transform: translateY(-60px); box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+  .ptr svg { width: 20px; height: 20px; }
+  .ptr.settle { transition: transform .25s ease, opacity .25s ease; }
+  .ptr.spin svg { animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
   .titles { display: flex; align-items: baseline; gap: 18px; margin: 14px 0 6px; }
   .titles h1 { font-size: 28px; line-height: 1.1; letter-spacing: -.02em; margin: 0; font-weight: 650; }
   .titles .tab2 { font-size: 28px; line-height: 1.1; letter-spacing: -.02em; font-weight: 650; color: var(--faint); padding: 0; }
@@ -172,12 +181,10 @@
 </style>
 </head>
 <body>
+<div class="ptr" id="ptr" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></div>
 <div class="wrap">
   <div class="topbar">
     <div class="brand" id="orb"><span class="dot" aria-hidden="true"></span>Assistant</div>
-    <button class="round" id="refresh" title="Refresh" aria-label="Refresh">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
-    </button>
   </div>
   <div class="titles" id="titles"></div>
   <div class="sub" id="sub"></div>
@@ -631,11 +638,41 @@ async function render() {
 }
 
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; window.scrollTo(0, 0); render(); });
-document.getElementById("refresh").onclick = async (e) => {
-  const b = e.currentTarget; b.disabled = true; busy(true);
-  if (tab === "inbox") await api("/api/poll", { method: "POST" }).catch(() => {});
-  b.disabled = false; render();
-};
+// ---- pull down to refresh ----
+const $ptr = document.getElementById("ptr");
+const PULL = 70;  // how far to pull (after resistance) before it refreshes
+let pullStart = null, pullDist = 0, refreshing = false;
+function ptrAt(d, settle) {
+  $ptr.classList.toggle("settle", !!settle);
+  $ptr.style.transform = `translateY(${Math.min(d, PULL + 30) - 60}px)`;
+  $ptr.style.opacity = Math.min(d / PULL, 1);
+  $ptr.querySelector("svg").style.transform = refreshing ? "" : `rotate(${d * 4}deg)`;
+}
+async function refresh() {
+  refreshing = true; $ptr.classList.add("spin"); ptrAt(PULL, true); busy(true);
+  try { if (tab === "inbox") await api("/api/poll", { method: "POST" }).catch(() => {}); await render(); }
+  finally { refreshing = false; $ptr.classList.remove("spin"); ptrAt(0, true); }
+}
+document.addEventListener("touchstart", (e) => {
+  const t = e.target;
+  pullStart = (!refreshing && window.scrollY <= 0 && e.touches.length === 1 && !t.closest("input, textarea, #composer"))
+    ? e.touches[0].clientY : null;
+  pullDist = 0;
+}, { passive: true });
+document.addEventListener("touchmove", (e) => {
+  if (pullStart == null) return;
+  const dy = e.touches[0].clientY - pullStart;
+  if (dy <= 0 || window.scrollY > 0) { if (pullDist) ptrAt(0, true); pullStart = null; pullDist = 0; return; }
+  pullDist = dy * 0.5;  // resistance
+  if (pullDist > 4) e.preventDefault();
+  ptrAt(pullDist);
+}, { passive: false });
+document.addEventListener("touchend", () => {
+  if (pullStart == null) return;
+  pullStart = null;
+  if (pullDist >= PULL) refresh(); else ptrAt(0, true);
+  pullDist = 0;
+});
 const params = new URLSearchParams(location.search);  // set by notification taps
 const wanted = params.get("tab");
 if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
