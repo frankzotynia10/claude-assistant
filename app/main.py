@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -35,9 +35,9 @@ log = logging.getLogger("assistant")
 
 
 def _hide_private_address(record: logging.LogRecord) -> bool:
-    """The key in /api/in/<key> is a secret, so keep it out of the request log."""
+    """The key in /api/in/<key> and /api/siri/<key> is a secret, so keep it out of the request log."""
     if isinstance(record.args, tuple):
-        record.args = tuple(re.sub(r"/api/in/[^\s?]+", "/api/in/***", a) if isinstance(a, str) else a
+        record.args = tuple(re.sub(r"/api/(in|siri)/[^\s?]+", r"/api/\1/***", a) if isinstance(a, str) else a
                             for a in record.args)
     return True
 
@@ -91,10 +91,16 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="Claude Assistant", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
+def _from_siri(request: Request) -> bool:
+    """A shortcut can't sign in to Cloudflare Access. Its secret key lets it in, to its own address only."""
+    path = request.url.path
+    return path.startswith("/api/siri/") and connectors.behind(path.removeprefix("/api/siri/"), "siri") is not None
+
+
 @app.middleware("http")
 async def cloudflare_access(request: Request, call_next):
     ca = cfg.cloudflare_access
-    if access.enabled(ca) and access.needs_check(request.headers):
+    if access.enabled(ca) and access.needs_check(request.headers) and not _from_siri(request):
         token = access.token_from(request.headers, request.cookies)
         if not await run_in_threadpool(access.verify, ca, token):
             return JSONResponse({"detail": "Sign in through Cloudflare Access."}, status_code=403)
@@ -426,6 +432,20 @@ def _receive(key: str, note: dict) -> None:
         connectors.receive(key, note)
     except Exception:
         log.exception("could not file an item from a private address")
+
+
+class SiriBody(BaseModel):
+    remind: str = Field(default="", max_length=2000)
+    ask: str = Field(default="", max_length=2000)
+
+
+@app.post("/api/siri/{key}")
+def siri(key: str, body: SiriBody):
+    """A spoken reminder or question. Answers in plain text for Siri to read out."""
+    answer = connectors.spoken(key, "ask" if body.ask else "remind", body.ask or body.remind)
+    if answer is None:
+        raise HTTPException(404, "No such address.")
+    return PlainTextResponse(answer)
 
 
 @app.get("/api/reports", dependencies=[Depends(auth)])

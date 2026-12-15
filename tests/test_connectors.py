@@ -230,6 +230,69 @@ def test_private_address_stays_out_of_the_log(client):  # noqa: F811
     assert _hide_private_address(r) and "s3cretKey" not in r.getMessage() and "200" in r.getMessage()
 
 
+@pytest.fixture
+def siri(client, monkeypatch):  # noqa: F811
+    import app.main as m
+    r = client.post("/api/connectors", json={"type": "siri", "name": "My iPhone"}, headers=H).json()
+    assert r["address"].startswith("/api/siri/") and r["connector"]["detail"] == "Not used yet"
+    out = SimpleNamespace(c=client, m=m, id=r["connector"]["id"], address=r["address"], reply="", prompts=[])
+
+    def run(prompt, **kw):
+        out.prompts.append(prompt)
+        if isinstance(out.reply, Exception):
+            raise out.reply
+        return out.reply
+    monkeypatch.setattr(m.assistant.llm, "run", run)
+
+    def say(reply="", headers=None, **body):
+        out.reply = reply
+        return client.post(out.address, json=body, headers=headers)
+    out.say = say
+    out.texts = lambda: [(x["text"], bool(x["due"])) for x in m.memory.reminders(m.db)]
+    return out
+
+
+def test_siri_reminders(siri):
+    r = siri.say('@@ {"do": "remind", "text": "Call Dana", "at": "2099-01-01T09:00"}', remind="call Dana")
+    assert "more than two years away" in r.text and "⚠" not in r.text and r.headers["content-type"].startswith("text/plain")
+    soon = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT15:00")
+    r = siri.say(f'@@ {{"do": "remind", "text": "Call Dana", "at": "{soon}"}}\n@@ {{"do": "cancel", "id": 1}}', remind="call Dana at 3")
+    assert r.text.startswith("Reminder set for") and siri.texts() == [("Call Dana", True)]
+    assert "Remind me: call Dana at 3" in siri.prompts[-1]
+    assert siri.say("What time?", remind="stretch every day").text == "Not set yet. What time?"
+    from app.llm import LimitReached
+    assert "no alert: buy milk" in siri.say(LimitReached("limit"), remind="buy milk").text  # kept, not lost
+    assert siri.texts() == [("Call Dana", True), ("buy milk", False)]
+    assert siri.say(remind="  ").text == "I didn't catch that."
+    assert row(siri.c, siri.id)["detail"] == "Last reminder"
+
+
+def test_siri_can_only_add(siri):
+    m = siri.m
+    m.memory.add_fact(m.db, "Off on Fridays")
+    m.memory.add_reminder(m.db, m.cfg, "Buy a ladder", None, None, m.utcnow())
+    assert siri.say("You're free after 2.", ask="what's my afternoon like").text == "You're free after 2."
+    for do, q in (("forget", "forget that"), ("cancel", "cancel the ladder reminder"), ("remember", "remember this")):
+        assert siri.say(f'@@ {{"do": "{do}", "id": 1, "text": "x"}}', ask=q).text == "You can only change that in the app."
+    assert len(m.memory.facts(m.db)) == 1 and siri.texts() == [("Buy a ladder", False)]
+
+
+def test_siri_address_is_the_only_way_round_access(siri):
+    m, via = siri.m, {"X-Forwarded-For": "203.0.113.9"}
+    m.cfg.cloudflare_access.team_domain, m.cfg.cloudflare_access.aud = "team.cloudflareaccess.com", "aud"
+    assert siri.say("Hi.", ask="hello", headers=via).text == "Hi."
+    key = siri.address.rsplit("/", 1)[1]
+    for path in ("/api/siri/wrong", f"/api/in/{key}", f"/api/siri/{key}/../../items", f"/api/siri/{key}/x", "/api/items", "/"):
+        assert siri.c.post(path, json={"ask": "x"}, headers=via).status_code == 403
+    assert siri.c.post(f"/api/in/{key}", json={"title": "x"}).status_code == 404  # no use as an inbox address
+    old = siri.address
+    siri.address = siri.c.post(f"/api/connectors/{siri.id}/address", headers=H).json()["address"]
+    assert siri.c.post(old, json={"ask": "x"}).status_code == 404 and siri.say("Hi.", ask="hello").status_code == 200
+    siri.c.put(f"/api/connectors/{siri.id}", json={"enabled": False}, headers=H)
+    assert siri.say("Hi.", ask="hello").status_code == 404
+    assert siri.c.post(siri.address, json={"ask": "x"}, headers=via).status_code == 403
+
+
 def test_same_event_on_two_calendars_is_not_a_clash():
     from app.triage import find_conflicts
     ev = lambda i, src, title: {"id": i, "source": src, "title": title, "meta": {

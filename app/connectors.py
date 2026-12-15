@@ -80,7 +80,12 @@ TYPES: dict[str, dict[str, Any]] = {
     "inbox": {
         "name": "Private address", "link": None,
         "about": "Lets Home Assistant, n8n or a script put items in your Inbox.", "fields": []},
+    "siri": {
+        "name": "Siri shortcut", "link": None,
+        "about": "Say a reminder or ask about your day with an iPhone shortcut.", "fields": []},
 }
+ADDRESSES = {"inbox": "/api/in/", "siri": "/api/siri/"}  # kinds reached by a secret address
+UNUSED = {"inbox": "Nothing received yet", "siri": "Not used yet"}
 
 
 def _clean(field: dict, value: Any) -> Any:
@@ -186,7 +191,7 @@ class Connectors:
             c = self._custom(cid)
             spec, values = TYPES[c.type], c.model_dump()
             out.update(type=c.type, builtin=False, name=c.name, enabled=c.enabled, relayed=False, token=None,
-                       can_test=c.type != "inbox",
+                       can_test=c.type not in ADDRESSES,
                        link={"label": spec["link"], "host": urlsplit(c.link).hostname or ""} if spec["link"] else None)
         empty = {"list": [], "bool": False}
         out["fields"] = [{**f, "value": values.get(f["key"], empty.get(f["kind"], ""))} for f in spec["fields"]]
@@ -318,26 +323,26 @@ class Connectors:
             if spec["link"]:
                 row["link"] = _link(body.get("link") or "")
             else:
-                address, row["key_hash"] = self._address()
+                address, row["key_hash"] = self._address(kind)
             data = copy.deepcopy(self.store.data)
             data["custom"].append(row)
             cfg = self._config(data)
-            note = self._try(row["id"], cfg, {}) if spec["link"] else "Nothing received yet"
+            note = self._try(row["id"], cfg, {}) if spec["link"] else UNUSED[kind]
             self._apply(data, cfg)
             self.db.set_source_status(row["id"], "ok", note)
             return {"connector": self.get(row["id"]), "note": note, "address": address}
 
     @staticmethod
-    def _address() -> tuple[str, str]:
+    def _address(kind: str) -> tuple[str, str]:
         """A new private address, shown once, and the hash that's kept."""
         key = secrets.token_urlsafe(24)
-        return f"/api/in/{key}", _hash(key)
+        return ADDRESSES[kind] + key, _hash(key)
 
     def new_address(self, cid: str) -> str:
         with self.lock:
-            if cid in BUILTIN or self._custom(cid).type != "inbox":
+            if cid in BUILTIN or self._custom(cid).type not in ADDRESSES:
                 raise ConnectorError("This one has no address.")
-            address, key_hash = self._address()
+            address, key_hash = self._address(self._custom(cid).type)
             data = copy.deepcopy(self.store.data)
             next(c for c in data["custom"] if c["id"] == cid)["key_hash"] = key_hash
             self._apply(data, self._config(data))
@@ -379,11 +384,20 @@ class Connectors:
 
     # ---- private addresses -------------------------------------------------
 
-    def behind(self, key: str) -> CustomConnector | None:
+    def behind(self, key: str, kind: str = "inbox") -> CustomConnector | None:
         """The connector behind this address, if there is one and it's on."""
         h = _hash(key)
-        return next((c for c in self.cfg.custom if c.type == "inbox" and c.enabled
+        return next((c for c in self.cfg.custom if c.type == kind and c.enabled
                      and secrets.compare_digest(c.key_hash, h)), None)
+
+    def spoken(self, key: str, kind: str, said: str) -> str | None:
+        """Siri's question or reminder; None if the address isn't one of ours."""
+        c = self.behind(key, "siri")
+        if c is None:
+            return None
+        answer = self.assistant.spoken(kind, said)
+        self.db.set_source_status(c.id, "ok", "Last reminder" if kind == "remind" else "Last question")
+        return answer
 
     def receive(self, key: str, note: dict) -> None:
         """File one item sent to a private address."""

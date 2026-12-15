@@ -112,11 +112,11 @@ class SourcesConfig(BaseModel):
 class CustomConnector(BaseModel):
     """Added on the Connectors page and kept in connectors.json, not in config.yaml."""
     id: str
-    type: Literal["calendar", "feed", "inbox"]
+    type: Literal["calendar", "feed", "inbox", "siri"]
     name: str
     enabled: bool = True
     link: str = Field(default="", repr=False)  # can be private: never logged or sent to the page
-    key_hash: str = Field(default="", repr=False)  # inbox: sha256 of the key in its address
+    key_hash: str = Field(default="", repr=False)  # inbox, siri: sha256 of the key in its address
     clashes: bool = True  # calendar: count its events when looking for clashes
     keywords: list[str] = Field(default_factory=list)  # feed
     level: Literal["normal", "low"] = "normal"  # feed

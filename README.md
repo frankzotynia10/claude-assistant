@@ -69,6 +69,7 @@ why and propose a patch.
 | **Calendar link** | Any calendar with an iCal (`.ics`) link, such as a school, a team or a shared family calendar. Its events count when looking for clashes, unless you turn that off. |
 | **News feed** | An RSS or Atom link. Shows entries from the last 3 days, up to 10, and only those with your keywords if you set any. |
 | **Private address** | A secret web address that Home Assistant, n8n or a script can [send items to](#private-addresses). |
+| **Siri shortcut** | A secret web address for [setting reminders and asking questions](#siri) by voice. |
 
 Changes to a connector that's on are tested first and only saved if they work. No restart is needed.
 If one stops working, the **Status** tab says so.
@@ -94,6 +95,19 @@ Chat about your day, with follow-up questions:
   next time; remove it for good under Memory.
 - The **Memory** page lists your reminders, facts and what you marked not important, with a button to
   remove or put back each one.
+
+### Siri
+
+Add a **Siri shortcut** under **Status → Connectors**. It gives you a secret address and the steps for
+two iPhone shortcuts:
+
+> **Hey Siri, Assistant reminder** … *What's the reminder?* … **Call Dana tomorrow at 3**
+>
+> **Hey Siri, Ask Assistant** … *What do you want to know?* … **What's my afternoon look like?**
+
+The address can only add reminders and answer questions. If Claude can't be reached, a reminder still
+goes on your list, without an alert. To use it away from home behind Cloudflare Access, see
+[Phone app](#7-phone-app-and-push-notifications).
 
 ### Reports
 
@@ -138,7 +152,7 @@ calls and tokens used.
 - **Saved tokens and private links stay on the server.** The Connectors page can replace them but never
   shows them again.
 - **Every API call needs your token,** except a private address you made, which can only add
-  or update its own items. The app can also require
+  or update its own items, and a Siri address, which can only add reminders and answer questions. The app can also require
   [Cloudflare Access](#7-phone-app-and-push-notifications) for anything arriving from the internet.
 
 ## Setup
@@ -264,6 +278,11 @@ This needs iOS 16.4 or later and an **HTTPS** address.
 only your email, and set SSL to *Full (strict)*. Then fill in `cloudflare_access` so the app rejects
 proxied requests that skipped Cloudflare.
 
+**For Siri away from home,** add a second Access application for the same hostname with the path
+`api/siri/*` and a **Bypass** policy that includes Everyone, because a shortcut can't sign in. The app
+still turns away anything on that path without the secret key, and everything else stays behind your
+sign-in.
+
 ## Configuration
 
 Settings live in `/data/config.yaml`. [`config.example.yaml`](config.example.yaml) lists the ones
@@ -290,7 +309,7 @@ Secrets go in `.env`, never in the config file. See [`.env.example`](.env.exampl
 
 ## API
 
-Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization: Bearer <API_TOKEN>`.
+Every `/api` request except `/api/health`, `/api/in/...` and `/api/siri/...` needs `Authorization: Bearer <API_TOKEN>`.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -315,6 +334,7 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 | POST | `/api/connectors/{id}/address` | Replace a private address |
 | PUT | `/api/discord` | Choose the Discord channel for the auction house report: `{"webhook"}`, empty to forget it |
 | POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
+| POST | `/api/siri/{key}` | `{"remind": "..."}` or `{"ask": "..."}`. Answers in plain text |
 | POST | `/api/poll` | Check all sources now |
 | GET | `/api/status` | Source health and Claude usage |
 

@@ -209,6 +209,7 @@
   textarea.field, select.field { width: 100%; font: inherit; padding: 13px 16px; border-radius: var(--r-md); border: 1px solid var(--line);
                                  background: var(--surface-2); color: var(--text); outline: 0; resize: vertical; -webkit-appearance: none; appearance: none; }
   textarea.field:focus, select.field:focus { border-color: var(--accent); }
+  .steps { margin: 6px 0 12px; padding-left: 22px; font-size: 15px; } .steps li { margin: 6px 0; }
   .say { font-size: 14px; margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .say.good { color: var(--ok); } .say.bad { color: var(--high); }
   .btn.danger { color: var(--high); }
@@ -789,16 +790,17 @@ function connectorRow(c, behindAccess) {
     if (!confirm(`Forget the saved ${c.token.label}?`)) return;
     await send("PUT", path, { forget_token: true }); await render();
   });
-  if (c.type === "inbox") button("New address", "", "Working…", async () => {
+  if (hasAddress(c.type)) button("New address", "", "Working…", async () => {
     if (!confirm("Make a new address? The current one stops working.")) return;
     freshAddress = { id: c.id, path: (await send("POST", path + "/address")).address }; await render();
+    document.querySelector(".con.open")?.scrollIntoView();
   });
   if (!c.builtin) button("Remove", "danger", "Removing…", async () => {
     if (!confirm(`Remove “${c.name}” and its items?`)) return;
     await api(path, { method: "DELETE" }); openCon = null; await render();
   });
 
-  const detail = c.state === "off" ? "Off" : c.state ? [c.detail, (c.relayed || c.type === "inbox") && c.detail !== "Nothing received yet" ? when(c.ts) : ""].filter(Boolean).join(" · ") : "Nothing received yet";
+  const detail = c.state === "off" ? "Off" : c.state ? [c.detail, (c.relayed || hasAddress(c.type)) && !["Nothing received yet", "Not used yet"].includes(c.detail) ? when(c.ts) : ""].filter(Boolean).join(" · ") : "Nothing received yet";
   const head = el("button", { class: "head" }, el("span", { class: "dot " + (c.state === "off" ? "" : c.state) }),
     el("div", { class: "grow" }, el("div", { class: "k" }, c.name), el("div", { class: "v" }, detail)), svg(ICON.chev));
   head.onclick = () => {
@@ -808,31 +810,51 @@ function connectorRow(c, behindAccess) {
   };
   box.append(el("div", { class: "r" }, head, power.sw), el("div", { class: "form" },
     c.relayed ? el("div", { class: "note" }, "Arrives through the hourly relay, so it can be up to an hour behind.") : null,
-    freshAddress && freshAddress.id === c.id ? addressCard(freshAddress.path, behindAccess) : null,
+    freshAddress && freshAddress.id === c.id ? (c.type === "siri" ? siriCard : addressCard)(freshAddress.path, behindAccess) : null,
     inputs.map(i => i.node), btns, say));
   return box;
+}
+
+const hasAddress = (type) => type === "inbox" || type === "siri";
+function copyButton(full, code) {
+  const copy = el("button", { class: "btn primary" }, "Copy address");
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(full); copy.textContent = "Copied"; }
+    catch { getSelection().selectAllChildren(code); }
+  };
+  return copy;
+}
+function siriCard(path, behindAccess) {
+  const full = location.origin + path, code = el("pre", { class: "code" }, full);
+  const step = (...t) => el("li", {}, ...t), b = (t) => el("strong", {}, t);
+  return el("div", { class: "f" }, el("label", {}, "Address"),
+    el("div", { class: "hint" }, "Copy it now: it won't be shown again. Anyone who has it can add reminders and ask about your mail and calendar, so don't share it."),
+    code, el("div", { class: "btns", style: "margin:10px 0" }, copyButton(full, code)),
+    el("label", {}, "In the Shortcuts app"),
+    el("ol", { class: "steps" },
+      step("Tap + and name it ", b("Assistant reminder"), ". That's what you say to Siri."),
+      step("Add ", b("Ask for Input"), " with the question “What's the reminder?”"),
+      step("Add ", b("Get Contents of URL"), " and paste the address. Open its options: Method ", b("POST"), ", Request Body ", b("JSON"), ", then add a Text field with the key ", b("remind"), " and the value ", b("Ask for Input"), "."),
+      step("Add ", b("Speak Text"), " with ", b("Contents of URL"), "."),
+      step("For questions, duplicate it, name it ", b("Ask Assistant"), " and change the key to ", b("ask"), ".")),
+    behindAccess ? el("div", { class: "hint" }, "Away from home it also needs a Cloudflare Access application for this site with the path api/siri/* and a Bypass policy for Everyone. Everything else stays behind your sign-in.") : null);
 }
 
 function addressCard(path, behindAccess) {
   // Cloudflare Access turns away tools that can't sign in, so those have to use the home network.
   const local = behindAccess && location.protocol === "https:";
   const full = (local ? "http://YOUR-SERVER:8787" : location.origin) + path;
-  const copy = el("button", { class: "btn primary" }, "Copy address");
   const code = el("pre", { class: "code" }, full);
-  copy.onclick = async () => {
-    try { await navigator.clipboard.writeText(full); copy.textContent = "Copied"; }
-    catch { getSelection().selectAllChildren(code); }
-  };
   return el("div", { class: "f" }, el("label", {}, "Address"),
     el("div", { class: "hint" }, "Copy it now: it won't be shown again. Anyone who has it can add items."),
-    code, el("div", { class: "btns", style: "margin:10px 0" }, copy),
+    code, el("div", { class: "btns", style: "margin:10px 0" }, copyButton(full, code)),
     local ? el("div", { class: "hint" }, "Replace YOUR-SERVER with your server's address at home. The public address is behind Cloudflare Access, which blocks tools.") : null,
     el("div", { class: "hint" }, "Send it a POST with JSON like this. Only the title is needed. High priority also sends a push, and reusing an id updates the same item."),
     el("pre", { class: "code" }, '{"title": "Washer done",\n "message": "Cycle finished",\n "priority": "high",\n "id": "washer"}'));
 }
 
 function addForm(t, done) {
-  const inputs = [fieldInput({ key: "name", label: "Name", kind: "text", value: "", placeholder: "Shown on its items" })];
+  const inputs = [fieldInput({ key: "name", label: "Name", kind: "text", value: "", placeholder: t.type === "siri" ? "Such as My iPhone" : "Shown on its items" })];
   if (t.link) inputs.push(fieldInput({ key: "link", label: t.link, kind: "text", value: "", placeholder: "https://…", hint: "It's checked first, then kept on your server and not shown again." }));
   inputs.push(...t.fields.map(fieldInput));
   const say = el("div", { class: "say" });
