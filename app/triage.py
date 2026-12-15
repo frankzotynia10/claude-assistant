@@ -7,6 +7,7 @@ import re
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 
+from . import memory
 from .config import Config
 from .db import DB
 from .llm import Claude, LLMError, extract_json
@@ -127,6 +128,8 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
         d = date.fromisoformat(meta["due_on"])
         when = "today" if d == today else "tomorrow" if (d - today).days == 1 else f"{d:%A %b} {d.day}"
         return "normal", f"FAT {when} · {meta.get('assignee', 'Unassigned')}"
+    if kind == "reminder":
+        return "high", "Reminder"
     if kind == "mention":
         return "high", "Someone is waiting on you in Asana"
     if kind == "task":
@@ -143,12 +146,23 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
     return "normal", ""
 
 
-def llm_triage(llm: Claude, cfg: Config, emails: list[dict]) -> dict[int, tuple[str, str]]:
+def llm_triage(llm: Claude, cfg: Config, emails: list[dict], facts: str = "",
+               unimportant: list[dict] = ()) -> dict[int, tuple[str, str]]:
     payload = [
         {"id": e["id"], "from": e["meta"].get("from", ""), "subject": e["title"], "preview": e["body"][:300]}
         for e in emails
     ]
     about = cfg.about_me.strip() or "No details given."
+    if facts:
+        about += f"\nThings they asked to have remembered:\n{facts}"
+    learned = ""
+    if unimportant:
+        rows = [{"from": f["sender"], "subject": f["subject"]} for f in unimportant]
+        learned = (
+            "The owner marked these earlier emails not important. Rate similar ones ignore, but not a real "
+            "person asking for something new:\n"
+            f"<not_important>\n{json.dumps(rows, ensure_ascii=False)}\n</not_important>\n\n"
+        )
     prompt = (
         f"About the owner: {about}\n\n"
         "This is not an email client: only surface mail that needs the owner to do something.\n"
@@ -161,7 +175,7 @@ def llm_triage(llm: Claude, cfg: Config, emails: list[dict]) -> dict[int, tuple[
         "receipts, order/shipping/delivery updates, reports, surveys, job alerts, marketing\n\n"
         'Return a JSON array with one object per email: {"id": <id>, "priority": "high|normal|low|ignore", '
         '"reason": "<at most 10 words>"}.\n\n'
-        f"<emails>\n{json.dumps(payload, ensure_ascii=False)}\n</emails>"
+        f"{learned}<emails>\n{json.dumps(payload, ensure_ascii=False)}\n</emails>"
     )
     reply = llm.run(prompt, model=cfg.llm.triage_model, system=TRIAGE_SYSTEM, purpose="triage")
     out: dict[int, tuple[str, str]] = {}
@@ -180,11 +194,14 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     items = db.q("SELECT * FROM items WHERE status='new'")
     conflicts = find_conflicts([i for i in items if i["kind"] == "event"], cfg)
     undecided = []
+    muted = memory.muted(db)
     for it in items:
         if _hide_low(it, cfg) and it["priority"] == "low":  # mail judged before the setting was on
             db.set_priority(it["id"], "ignore", it["reason"] or "Not actionable")
             continue
         p, reason = rule_priority(it, cfg, today, conflicts)
+        if p is None and it["kind"] == "email" and memory.address(it["meta"].get("from", "")) in muted:
+            p, reason = "ignore", "You marked this sender not important"
         if it["kind"] == "email" and it["priority"] is not None and p is None:
             continue  # Claude judges an email once; rules re-run for everything since they're free
         if p is None:
@@ -197,7 +214,7 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     for i in range(0, len(undecided), LLM_BATCH):
         batch = undecided[i : i + LLM_BATCH]
         try:
-            decided = llm_triage(llm, cfg, batch)
+            decided = llm_triage(llm, cfg, batch, memory.facts_text(db), memory.feedback(db, memory.EXAMPLES))
         except LLMError as e:
             log.warning("Claude triage skipped: %s", e)
             for it in batch:  # shown as normal; never retried, so a failure can't loop on tokens

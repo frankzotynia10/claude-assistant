@@ -5,8 +5,10 @@ import logging
 import os
 import secrets
 from contextlib import asynccontextmanager
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
+from zoneinfo import ZoneInfo
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -15,7 +17,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import access, notify, push, wow
+from . import access, memory, notify, push, wow
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
@@ -24,6 +26,7 @@ from .sources.relay import RelayBody
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines carry URLs with secrets (Discord webhook)
+logging.getLogger("apscheduler").setLevel(logging.WARNING)  # the reminder check runs every 30 seconds
 log = logging.getLogger("assistant")
 
 WEB = Path(__file__).parent / "web"
@@ -43,6 +46,8 @@ async def lifespan(_: FastAPI):
         sched = BackgroundScheduler(timezone=cfg.timezone)
         sched.add_job(assistant.poll, "interval", minutes=cfg.poll_minutes, id="poll",
                       next_run_time=utcnow() + timedelta(seconds=5), max_instances=1, coalesce=True)
+        sched.add_job(memory.fire_due, "interval", seconds=30, args=[db, cfg], id="reminders",
+                      max_instances=1, coalesce=True)
         if cfg.brief_enabled:  # off by default: the Inbox already shows the same things
             hh, mm = (int(x) for x in cfg.brief_time.split(":"))
             sched.add_job(assistant.make_brief, CronTrigger(hour=hh, minute=mm, timezone=cfg.timezone),
@@ -139,6 +144,37 @@ def set_status(item_id: int, body: StatusBody):
     return {"ok": True}
 
 
+@app.post("/api/items/{item_id}/not-important", dependencies=[Depends(auth)])
+def not_important(item_id: int):
+    """Hide an email and teach the sorter to skip ones like it."""
+    item = db.get_item(item_id)
+    if not item:
+        raise HTTPException(404, "No such item.")
+    if item["kind"] != "email":
+        raise HTTPException(400, "Only emails can be marked not important.")
+    memory.mark_not_important(db, item)
+    return {"ok": True}
+
+
+@app.get("/api/memory", dependencies=[Depends(auth)])
+def get_memory():
+    tz, now = ZoneInfo(cfg.timezone), utcnow()
+    return {
+        "facts": memory.facts(db),
+        "reminders": [{**r, "when": memory.describe(datetime.fromisoformat(r["due"]), tz, r["repeat"], now)}
+                      for r in memory.reminders(db)],
+        "feedback": memory.feedback(db),
+        "muted": sorted(memory.muted(db)),
+    }
+
+
+@app.delete("/api/memory/{kind}/{row_id}", dependencies=[Depends(auth)])
+def delete_memory(kind: Literal["facts", "reminders", "feedback"], row_id: int):
+    if not memory.delete(db, kind, row_id):
+        raise HTTPException(404, "Already gone.")
+    return {"ok": True}
+
+
 @app.post("/api/items/{item_id}/suggest-fix", dependencies=[Depends(auth)])
 def suggest_fix(item_id: int):
     item = db.get_item(item_id)
@@ -190,14 +226,20 @@ def run_brief():
     return assistant.make_brief(push=False)
 
 
+class AskTurn(BaseModel):
+    me: bool
+    text: str
+
+
 class AskBody(BaseModel):
     question: str
+    history: list[AskTurn] = Field(default_factory=list, max_length=40)
 
 
 @app.post("/api/ask", dependencies=[Depends(auth)])
 def ask(body: AskBody):
     try:
-        return {"answer": assistant.ask(body.question)}
+        return {"answer": assistant.ask(body.question, [(m.me, m.text) for m in body.history])}
     except LLMError as e:
         raise _llm_http_error(e)
 

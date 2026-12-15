@@ -74,6 +74,29 @@ CREATE TABLE IF NOT EXISTS reports (
     content TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS facts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    text TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reminders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    due TEXT NOT NULL,        -- UTC
+    text TEXT NOT NULL,
+    repeat TEXT               -- NULL | daily | weekdays | weekly
+);
+
+CREATE TABLE IF NOT EXISTS feedback (  -- mail marked "not important"
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    item_id INTEGER NOT NULL UNIQUE,
+    sender TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    automated INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY,
     state TEXT NOT NULL,      -- ok | error | not_configured

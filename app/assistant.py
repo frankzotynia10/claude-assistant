@@ -5,6 +5,7 @@ import logging
 import threading
 
 from . import brief as brief_mod
+from . import memory
 from .config import Config
 from .db import DB, utcnow
 from .llm import Claude, LLMError
@@ -107,12 +108,20 @@ class Assistant:
                  click="/?tab=brief", tags=["sunrise"], tag="brief")
         return {"id": bid, "ts": ts, "content": content, "used_llm": used_llm}
 
-    def ask(self, question: str) -> str:
-        d = brief_mod.digest(self.db, self.cfg, utcnow())
-        return self.llm.run(
-            brief_mod.ask_prompt(d, question[:2000]), model=self.cfg.llm.ask_model,
-            system=brief_mod.ASK_SYSTEM, purpose="ask",
+    def ask(self, question: str, history: list[tuple[bool, str]] = ()) -> str:
+        now = utcnow()
+        question = question[:2000]
+        history = [(me, text[:1500]) for me, text in history][-10:]
+        reply = self.llm.run(
+            brief_mod.ask_prompt(brief_mod.digest(self.db, self.cfg, now), question,
+                                 memory.context(self.db, self.cfg, now), history),
+            model=self.cfg.llm.ask_model, system=brief_mod.ASK_SYSTEM, purpose="ask",
         )
+        text, actions = memory.split_reply(reply)
+        # The previous message counts too, so "make it 3pm" works right after "remind me ...".
+        asked = "\n".join([*[t for me, t in history if me][-1:], question])
+        done = memory.apply(self.db, self.cfg, actions, asked, now)
+        return "\n\n".join(p for p in (text, "\n".join(done)) if p) or "I didn't get an answer. Try asking another way."
 
     def suggest_fix(self, item: dict) -> dict:
         from .sources.github import fix_context
