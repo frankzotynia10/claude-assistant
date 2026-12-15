@@ -837,7 +837,7 @@ function siriCard(path, behindAccess) {
       step("Add ", b("Get Contents of URL"), " and paste the address. Open its options: Method ", b("POST"), ", Request Body ", b("JSON"), ", then add a Text field with the key ", b("remind"), " and the value ", b("Ask for Input"), "."),
       step("Add ", b("Speak Text"), " with ", b("Contents of URL"), "."),
       step("For questions, duplicate it, name it ", b("Ask Assistant"), " and change the key to ", b("ask"), ".")),
-    behindAccess ? el("div", { class: "hint" }, "Away from home it also needs a Cloudflare Access application for this site with the path api/siri/* and a Bypass policy for Everyone. Everything else stays behind your sign-in.") : null);
+    behindAccess ? el("div", { class: "hint" }, "One more step, or Cloudflare will block it: in Cloudflare Access, add an application for this site with the path api/siri/* and a Bypass policy for Everyone. Everything else stays behind your sign-in.") : null);
 }
 
 function addressCard(path, behindAccess) {

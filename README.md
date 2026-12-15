@@ -106,8 +106,8 @@ two iPhone shortcuts:
 > **Hey Siri, Ask Assistant** … *What do you want to know?* … **What's my afternoon look like?**
 
 The address can only add reminders and answer questions. If Claude can't be reached, a reminder still
-goes on your list, without an alert. To use it away from home behind Cloudflare Access, see
-[Phone app](#7-phone-app-and-push-notifications).
+goes on your list, without an alert. If your address is behind Cloudflare Access, it needs
+[one more step](#7-phone-app-and-push-notifications).
 
 ### Reports
 
@@ -278,7 +278,7 @@ This needs iOS 16.4 or later and an **HTTPS** address.
 only your email, and set SSL to *Full (strict)*. Then fill in `cloudflare_access` so the app rejects
 proxied requests that skipped Cloudflare.
 
-**For Siri away from home,** add a second Access application for the same hostname with the path
+**For Siri,** add a second Access application for the same hostname with the path
 `api/siri/*` and a **Bypass** policy that includes Everyone, because a shortcut can't sign in. The app
 still turns away anything on that path without the secret key, and everything else stays behind your
 sign-in.
