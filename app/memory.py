@@ -1,4 +1,4 @@
-"""What the assistant remembers: saved facts, reminders, and mail you marked not important.
+"""What the assistant remembers: saved facts, reminders, and mail and chats you marked not important.
 
 Ask can change these, but only when the owner's own words ask for it. The digest Claude reads
 contains email text written by other people, so an action it returns without such a request is
@@ -248,7 +248,7 @@ def fire_due(db: DB, cfg: Config, now: datetime | None = None) -> int:
     return len(went_off)
 
 
-# ---- mail marked not important ---------------------------------------------------
+# ---- mail and Teams chats marked not important ---------------------------------------------------
 
 
 def address(sender: str) -> str:
@@ -264,10 +264,25 @@ def mark_not_important(db: DB, item: dict) -> None:
 
     sender = item["meta"].get("from", "")
     automated = bool(item["meta"].get("bulk") or AUTOMATED_SENDER.search(sender))
+    subject = item["title"]
+    if item["kind"] == "message":  # the chat's name alone says nothing about why
+        last = (item["body"].splitlines() or [""])[-1]
+        subject = f"Teams chat {subject[:60]}: {last}"
     db.x("INSERT INTO feedback (ts, item_id, sender, subject, automated) VALUES (?,?,?,?,?)"
-         " ON CONFLICT(item_id) DO NOTHING",
-         (utcnow().isoformat(), item["id"], sender[:200], item["title"][:200], int(automated)))
+         " ON CONFLICT(item_id) DO UPDATE SET ts=excluded.ts, sender=excluded.sender, subject=excluded.subject",
+         (utcnow().isoformat(), item["id"], sender[:200], subject[:200], int(automated)))
     db.set_status(item["id"], "dismissed")
+
+
+def put_back(db: DB, feedback_id: int) -> bool:
+    """Undo "Not important": the sorter forgets it and the item returns to the Inbox."""
+    row = delete(db, "feedback", feedback_id)
+    if row is None:
+        return False
+    item = db.get_item(row["item_id"])
+    if item and item["status"] == "dismissed":
+        db.set_status(item["id"], "new")
+    return True
 
 
 def muted(db: DB) -> set[str]:

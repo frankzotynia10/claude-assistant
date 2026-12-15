@@ -162,12 +162,12 @@ def set_status(item_id: int, body: StatusBody):
 
 @app.post("/api/items/{item_id}/not-important", dependencies=[Depends(auth)])
 def not_important(item_id: int):
-    """Hide an email and teach the sorter to skip ones like it."""
+    """Hide an email or Teams chat and teach the sorter to skip ones like it."""
     item = db.get_item(item_id)
     if not item:
         raise HTTPException(404, "No such item.")
-    if item["kind"] != "email":
-        raise HTTPException(400, "Only emails can be marked not important.")
+    if item["kind"] not in ("email", "message"):  # the rest follow fixed rules
+        raise HTTPException(400, "Only emails and Teams chats can be marked not important.")
     memory.mark_not_important(db, item)
     return {"ok": True}
 
@@ -199,7 +199,7 @@ def get_memory():
 
 @app.delete("/api/memory/{kind}/{row_id}", dependencies=[Depends(auth)])
 def delete_memory(kind: Literal["facts", "reminders", "feedback"], row_id: int):
-    if not memory.delete(db, kind, row_id):
+    if not (memory.put_back(db, row_id) if kind == "feedback" else memory.delete(db, kind, row_id)):
         raise HTTPException(404, "Already gone.")
     return {"ok": True}
 

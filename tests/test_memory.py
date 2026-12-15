@@ -166,6 +166,23 @@ def test_sorter_learns(db, cfg):
     assert db.q("SELECT priority FROM items WHERE external_id='m3'")[0]["priority"] == "ignore"
 
 
+def test_put_back(db, cfg):
+    a, b = mail(db, 1), mail(db, 2)
+    for m in (a, b):
+        memory.mark_not_important(db, m)
+    assert memory.muted(db) == {"noreply@shop.com"} and db.get_item(a["id"])["status"] == "dismissed"
+    assert memory.put_back(db, memory.feedback(db)[0]["id"])
+    assert db.get_item(b["id"])["status"] == "new" and memory.muted(db) == set()
+    assert not memory.put_back(db, 999)
+
+
+def test_teams_chat_not_important(db, cfg):
+    db.upsert_items([Item("teams", "19:x", "message", "Lunch club", "Sam: hi\nSam: tacos today?", "", NOW.isoformat(),
+                          {"from": "Sam <sam@work.com>", "chat": "group"})], NOW.isoformat())
+    memory.mark_not_important(db, db.q("SELECT * FROM items")[0])
+    assert memory.feedback(db)[0]["subject"] == "Teams chat Lunch club: Sam: tacos today?"
+
+
 def test_people_are_never_muted(db, cfg):
     for n in range(4):
         memory.mark_not_important(db, mail(db, n, "Dana <dana@work.com>"))

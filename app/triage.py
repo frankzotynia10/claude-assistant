@@ -177,7 +177,7 @@ def llm_triage(llm: Claude, cfg: Config, emails: list[dict], facts: str = "",
     if unimportant:
         rows = [{"from": f["sender"], "subject": f["subject"]} for f in unimportant]
         learned = (
-            "The owner marked these earlier emails not important. Rate similar ones ignore, but not a real "
+            "The owner marked these earlier emails and Teams chats not important. Rate similar ones ignore, but not a real "
             "person asking for something new:\n"
             f"<not_important>\n{json.dumps(rows, ensure_ascii=False)}\n</not_important>\n\n"
         )

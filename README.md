@@ -10,7 +10,7 @@ iPhone as a home-screen app.
 <p align="center">
   <img src="docs/inbox.jpg" width="250" alt="Inbox: reminders first, then items grouped by what needs you">
   <img src="docs/ask.jpg" width="250" alt="Ask: questions and reminders in a chat">
-  <img src="docs/memory.jpg" width="250" alt="Memory: saved facts, reminders and mail marked not important">
+  <img src="docs/memory.jpg" width="250" alt="Memory: saved reminders and facts">
   <img src="docs/connectors.jpg" width="250" alt="Connectors: switches for each source, and adding new ones">
 </p>
 <p align="center"><sub>Sample data</sub></p>
@@ -24,10 +24,11 @@ iPhone as a home-screen app.
 ### Inbox
 
 Your [reminders](#ask-and-memory) first, then everything that needs you, sorted into **Needs you** and
-**Worth a look**. The "Everything" view adds
-low-priority items. New "Needs you" items are pushed to your phone.
+**Worth a look**. The **Everything** view adds low-priority items and what you marked not important. New
+"Needs you" items are pushed to your phone.
 
 - Tap an item to expand it, tick the box when it's done, or swipe left to dismiss it.
+- Swipe an email or Teams chat right if it's **not important**.
 - Pull down to check sources right away. [Relayed](#relaying-outlook-and-teams) Outlook and Teams data
   only updates when the next delivery arrives.
 
@@ -39,8 +40,10 @@ low-priority items. New "Needs you" items are pushed to your phone.
 | **GitHub** | Open pull requests that involve you, with failing checks and review requests first. |
 | **Asana** | Factory acceptance tests due this week: project, day and who runs each one. |
 
-**It learns what you ignore.** Tap **Not important** on an email and the sorter uses it as an example
-from then on. Automated senders marked twice are skipped automatically. People never are.
+**It learns what you ignore.** Swipe an email or Teams chat right, or open it and tap **Not important**,
+and the sorter uses it as an example from then on. Automated email senders marked twice are skipped
+automatically. People never are. To undo one, find it at the bottom of **Everything** and tap
+**Put back**.
 
 **Pull requests** can be merged from the app. It re-checks first and refuses drafts, conflicts, and
 checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to explain
@@ -85,7 +88,7 @@ Chat about your day, with follow-up questions:
   Give a time and you also get a push then. With no time, or only a day, there's no alert.
 - **Repeating reminders** can be daily, weekdays or weekly, and need a time. Ticking one moves it to its
   next time; remove it for good under Memory.
-- The **Memory** page lists everything it has saved, with a button to remove each one.
+- The **Memory** page lists your reminders and facts, with a button to remove each one.
 
 ### Reports
 
@@ -286,15 +289,15 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 |---|---|---|
 | GET | `/api/items?min_priority=normal&status=new` | List items |
 | POST | `/api/items/{id}/status` | Set `{"status": "done"}`, `"dismissed"` or `"new"` |
-| POST | `/api/items/{id}/not-important` | Hide an email and teach the sorter |
+| POST | `/api/items/{id}/not-important` | Hide an email or Teams chat and teach the sorter |
 | POST | `/api/items/{id}/merge` | Merge a pull request |
 | POST | `/api/items/{id}/suggest-fix` | Suggest a fix for failing checks |
 | GET | `/api/items/{id}/suggestions` | Earlier fix suggestions |
 | POST | `/api/ask` | `{"question": "...", "history": [{"me": true, "text": "..."}]}` |
 | GET | `/api/reminders` | The Reminders list |
 | POST | `/api/reminders/{id}/done` | Tick one. A repeating one moves to its next time |
-| GET | `/api/memory` | Facts, reminders and mail marked not important |
-| DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` |
+| GET | `/api/memory` | Facts, reminders, and mail and chats marked not important |
+| DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` (marked not important, which puts it back in the Inbox) |
 | GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |
 | POST | `/api/relay/outlook` | [Deliver Outlook mail, events and Teams messages](#relaying-outlook-and-teams) |
 | POST | `/api/wow/report` | Run the auction house report now |

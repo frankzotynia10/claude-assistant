@@ -69,11 +69,14 @@
   .item { display: grid; grid-template-columns: 30px 1fr; gap: 0 10px; padding: 14px 16px; border-top: 1px solid var(--line);
           animation: rise .25s ease both; }
   .item:first-child { border-top: 0; }
-  /* swipe left to dismiss: the label sits just off the right edge and slides in with the row */
+  /* swipe left to dismiss, or right for not important: each label sits just off its edge and slides in with the row */
   .item { position: relative; touch-action: pan-y; }
   .item::after { content: "Dismiss"; position: absolute; top: 0; bottom: 0; left: 100%; width: 100%; display: flex; align-items: center;
                  padding-left: 22px; background: var(--raised); color: var(--muted); font-weight: 600; }
   .item.armed::after { background: #c2493b; color: #fff; }
+  .item.mutable::before { content: "Not important"; position: absolute; top: 0; bottom: 0; right: 100%; width: 100%; display: flex;
+                 align-items: center; justify-content: flex-end; padding-right: 22px; background: var(--raised); color: var(--muted); font-weight: 600; }
+  .item.armed::before { background: #8a6a2c; color: #fff; }
   .item.settle { transition: transform .25s cubic-bezier(.2, .9, .25, 1); }
   @keyframes rise { from { opacity: 0; transform: translateY(6px); } }
   .check { width: 24px; height: 24px; border-radius: 8px; border: 1.6px solid #4a4741; margin-top: 1px; display: grid; place-items: center; }
@@ -375,9 +378,10 @@ function itemRow(it) {
   const setStatus = (s) => leave(`/api/items/${it.id}/status`, { status: s });
   const leave = async (path, body) => {
     row.classList.add("leaving");
-    try { await api(path, { method: "POST", body: body && JSON.stringify(body) }); setTimeout(() => { row.remove(); counts(); }, 250); }
+    try { await api(path, { method: "POST", body: body && JSON.stringify(body) }); setTimeout(() => { row.remove(); counts(); if (path.endsWith("not-important") && showLow) render(); }, 250); }
     catch (e) { row.classList.remove("leaving", "armed"); row.style.transform = ""; row.classList.add("open"); out.replaceChildren(el("div", { class: "reason" }, e.message)); }
   };
+  const notImportant = ["email", "message"].includes(it.kind) ? () => leave(`/api/items/${it.id}/not-important`) : null;  // the rest follow fixed rules
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
   const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : it.kind === "message" ? `${CHAT[it.meta.chat] || "Group chat"} · ${when(it.ts)}` : it.kind === "news" || it.kind === "note" ? when(it.ts) : (it.meta && it.meta.repo) || "";
@@ -387,7 +391,7 @@ function itemRow(it) {
   const btns = el("div", { class: "btns" },
     app ? el("a", { href: app, class: "btn primary" }, "Open")
       : it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: "btn primary" }, "Open") : null,
-    it.kind === "email" ? el("button", { class: "btn", on: { click: () => leave(`/api/items/${it.id}/not-important`) } }, "Not important") : null);
+    notImportant ? el("button", { class: "btn", on: { click: notImportant } }, "Not important") : null);
   if (it.kind === "pr") { const m = mergeButton(it, out, () => { row.classList.add("leaving"); setTimeout(() => { row.remove(); counts(); }, 900); }); if (m) btns.append(m); }
   if (it.kind === "pr" && it.meta.checks === "failing") {
     const b = el("button", { class: "btn accent" }, "Suggest fix");
@@ -407,7 +411,7 @@ function itemRow(it) {
     el("p", {}, it.meta.chat === "oneOnOne" ? null : el("b", {}, m.who + " "), m.text)))
     : (it.kind === "news" || it.kind === "note") && it.body ? el("div", { class: "said" }, el("p", {}, it.body)) : null;
   row.append(box, body, el("div", { class: "more" }, said, btns, out));
-  swipeLeft(row, () => setStatus("dismissed"));
+  swipe(row, () => setStatus("dismissed"), notImportant);
   row.dataset.priority = it.priority;
   return row;
 }
@@ -426,13 +430,14 @@ function reminderRow(r) {
   const when = r.when && r.when[0].toUpperCase() + r.when.slice(1);
   row.append(box, el("div", { class: "body", style: "cursor:default" }, el("div", { class: "t" }, r.text),
     when || r.due ? el("div", { class: "meta" }, r.due ? el("span", { class: "lvl high" }, "Due") : null, r.due ? " · " : "", when) : null));
-  swipeLeft(row, done);
+  swipe(row, done);
   if (r.due) row.dataset.priority = "high";
   return row;
 }
 
 let swiping = false;  // a sideways swipe is under way, so pull to refresh stays out of it
-function swipeLeft(row, done) {
+function swipe(row, onLeft, onRight) {  // onRight is optional
+  if (onRight) row.classList.add("mutable");
   let x0 = null, y0 = 0, t0 = 0, dx = 0, active = false;
   row.addEventListener("touchstart", (e) => {
     x0 = e.touches.length === 1 && !e.target.closest("pre") ? e.touches[0].clientX : null;
@@ -444,22 +449,22 @@ function swipeLeft(row, done) {
     const mx = e.touches[0].clientX - x0, my = e.touches[0].clientY - y0;
     if (!active) {
       if (Math.max(Math.abs(mx), Math.abs(my)) < 8) return;
-      if (mx >= 0 || Math.abs(mx) < Math.abs(my) * 1.3 || pullDist > 12) { x0 = null; return; }  // scrolling or pulling
+      if ((mx >= 0 && !onRight) || Math.abs(mx) < Math.abs(my) * 1.3 || pullDist > 12) { x0 = null; return; }  // scrolling or pulling
       active = swiping = true;
     }
     e.preventDefault();
-    dx = Math.min(0, mx);
+    dx = onRight ? mx : Math.min(0, mx);
     row.style.transform = `translateX(${dx}px)`;
-    row.classList.toggle("armed", -dx > row.offsetWidth * 0.35);
+    row.classList.toggle("armed", Math.abs(dx) > row.offsetWidth * 0.35);
   }, { passive: false });
   const end = (e) => {
     if (!active) { x0 = null; return; }
-    const flick = dx < -60 && -dx / Math.max(1, e.timeStamp - t0) > 0.6;
+    const flick = Math.abs(dx) > 60 && Math.abs(dx) / Math.max(1, e.timeStamp - t0) > 0.6;
     const go = e.type === "touchend" && (row.classList.contains("armed") || flick);
     x0 = null; active = swiping = false;
     row.classList.add("settle");
-    row.style.transform = go ? "translateX(-100%)" : "";
-    if (go) { row.classList.add("armed"); done(); } else row.classList.remove("armed");
+    row.style.transform = go ? `translateX(${dx < 0 ? -100 : 100}%)` : "";
+    if (go) { row.classList.add("armed"); (dx < 0 ? onLeft : onRight)(); } else row.classList.remove("armed");
   };
   row.addEventListener("touchend", end);
   row.addEventListener("touchcancel", end);
@@ -472,7 +477,7 @@ function counts() {
   });
   const high = document.querySelectorAll('.item[data-priority="high"]:not(.leaving)').length;
   setBadge(high);
-  if (!document.querySelector(".group")) show(emptyInbox());
+  if (!document.querySelector(".group")) showLow ? render() : show(emptyInbox());
 }
 function setBadge(n) {
   const b = document.getElementById("badge"); b.textContent = n; b.classList.toggle("show", n > 0);
@@ -480,20 +485,40 @@ function setBadge(n) {
 }
 const emptyInbox = () => el("div", { class: "empty" }, el("div", { class: "big" }, "All clear"), "Nothing needs you right now.");
 
+let allMarked = false;
+function markedSection(m) {  // at the end of Everything: what you marked not important
+  if (!m.feedback.length) return null;
+  const rows = allMarked ? m.feedback : m.feedback.slice(0, 10);
+  return el("div", {},
+    el("div", { class: "section" }, "Not important", el("b", {}, m.feedback.length)),
+    el("div", { class: "rows" }, rows.map(f => {
+      const b = el("button", { class: "btn", style: "flex:none", "aria-label": "Put back " + f.subject }, "Put back");
+      b.onclick = async () => {
+        b.disabled = true;
+        try { await api(`/api/memory/feedback/${f.id}`, { method: "DELETE" }); } catch (e) { alert(e.message); }
+        render();
+      };
+      return el("div", { class: "r" }, el("div", { class: "grow" }, el("div", { class: "k plain" }, f.subject || "(no subject)"), el("div", { class: "v" }, f.sender)), b);
+    })),
+    rows.length < m.feedback.length ? el("button", { class: "btn", style: "margin-top:12px", on: { click: () => { allMarked = true; render(); } } }, `Show all ${m.feedback.length}`) : null,
+    m.muted.length ? el("div", { class: "card note" }, "Always skipped now: " + m.muted.join(", ")) : null);
+}
+
 async function renderInbox() {
   const t1 = el("button", { class: "tab2" + (showLow ? "" : " on") }, "Active");
   const t2 = el("button", { class: "tab2" + (showLow ? " on" : "") }, "Everything");
   t1.onclick = () => { showLow = false; render(); }; t2.onclick = () => { showLow = true; render(); };
   $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
   $sub.textContent = greeting();
-  const [all, reminders] = await Promise.all([api(`/api/items?min_priority=${showLow ? "low" : "normal"}`), api("/api/reminders")]);
+  const [all, reminders, saved] = await Promise.all([api(`/api/items?min_priority=${showLow ? "low" : "normal"}`), api("/api/reminders"),
+    showLow ? api("/api/memory") : null]);
   const items = all.filter(i => i.kind !== "reminder");  // those are in the Reminders section
   const groups = ["high", "normal", "low"].map(p => [p, items.filter(i => i.priority === p)]).filter(([, l]) => l.length);
   const group = (title, rows) => el("div", { class: "group" },
     el("div", { class: "section" }, title, el("b", {}, rows.length)), el("div", { class: "list" }, rows));
   const sections = groups.map(([p, l]) => group(LEVEL[p], l.map(itemRow)));
   if (reminders.length) sections.unshift(group("Reminders", reminders.map(reminderRow)));
-  show(...(sections.length ? sections : [emptyInbox()]));
+  show(...(sections.length ? sections : [emptyInbox()]), saved && markedSection(saved));
   setBadge(items.filter(i => i.priority === "high").length + reminders.filter(r => r.due).length);
 }
 
@@ -643,10 +668,7 @@ async function renderMemory() {
     })) : el("div", { class: "card note" }, empty)];
   show(
     list("Reminders", "reminders", m.reminders.map(r => [r.id, r.text, r.when]), "None set. Try “remind me tomorrow at 9 to call Dana” in Ask."),
-    list("Facts", "facts", m.facts.map(f => [f.id, f.text]), "None saved. Try “remember that I'm off on Fridays” in Ask."),
-    list("Marked not important", "feedback", m.feedback.map(f => [f.id, f.subject || "(no subject)", f.sender]),
-      "Nothing yet. Open an email in your Inbox and tap “Not important”. Similar ones will stop showing up."),
-    m.muted.length ? el("div", { class: "card note" }, "Always skipped now: " + m.muted.join(", ")) : null);
+    list("Facts", "facts", m.facts.map(f => [f.id, f.text]), "None saved. Try “remember that I'm off on Fridays” in Ask."));
 }
 const scrollDown = () => requestAnimationFrame(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));
 
