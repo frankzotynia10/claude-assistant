@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, Field
@@ -73,6 +74,13 @@ class OutlookCalendarConfig(BaseModel):
     only_if: EventFilter | None = None
 
 
+class TeamsConfig(BaseModel):
+    """Teams messages arrive with the relayed Outlook data; see app/sources/relay.py."""
+    # Group and meeting chats, and channels: "relevant" lets Claude decide what needs you,
+    # "mentions" shows only messages that say your name. Direct messages always count.
+    group_chats: Literal["relevant", "mentions"] = "relevant"
+
+
 class GitHubConfig(BaseModel):
     enabled: bool = False
     # owner/name; empty means every open PR you wrote, are asked to review, or that is on your repos.
@@ -93,6 +101,7 @@ class SourcesConfig(BaseModel):
     google_calendar: GoogleCalendarConfig = Field(default_factory=GoogleCalendarConfig)
     outlook_mail: OutlookMailConfig = Field(default_factory=OutlookMailConfig)
     outlook_calendar: OutlookCalendarConfig = Field(default_factory=OutlookCalendarConfig)
+    teams: TeamsConfig = Field(default_factory=TeamsConfig)
     github: GitHubConfig = Field(default_factory=GitHubConfig)
     asana: AsanaConfig = Field(default_factory=AsanaConfig)
 

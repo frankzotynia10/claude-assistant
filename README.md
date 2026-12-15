@@ -1,6 +1,6 @@
 # Claude Assistant
 
-A personal assistant you host yourself. It watches your email, calendars, pull requests and Asana,
+A personal assistant you host yourself. It watches your email, calendars, Teams, pull requests and Asana,
 shows only what needs you, and pushes the urgent ones to your phone. You can ask it about your day,
 have it remember things, and set reminders in plain English.
 
@@ -32,6 +32,7 @@ low-priority items. New "Needs you" items are pushed to your phone.
 |---|---|
 | **Gmail, Outlook mail** | Mail that needs a reply or action. Newsletters, sign-in alerts, codes and receipts are filtered out. |
 | **Google Calendar, Outlook calendar** | Upcoming events, clashes across all calendars, and invites waiting for a reply. Can be limited to the meetings you care about. |
+| **Teams** | Chats waiting on you: direct messages, mentions, and group questions aimed at you. One item per chat, and it clears itself once you reply. |
 | **GitHub** | Open pull requests that involve you, with failing checks and review requests first. |
 | **Asana** | Factory acceptance tests due this week: project, day and who runs each one. |
 
@@ -77,7 +78,7 @@ Plain code does all the watching. Claude only sees what the rules can't settle.
 |---|---|---|
 | Checking sources every 20 minutes | Python and each service's API | none |
 | VIPs, newsletters, calendar clashes, failing checks, reminders | Rules | none |
-| Emails the rules can't judge | Haiku, up to 25 per call, once per email | small |
+| Emails and Teams chats the rules can't judge | Haiku, up to 25 per call, once each | small |
 | Ask | Haiku | when you ask |
 | PR fix suggestions | Sonnet | when you tap |
 | Morning brief (off by default) | Sonnet | one call a day |
@@ -89,7 +90,8 @@ calls and tokens used.
 
 - **Claude can't act on its own.** Every call runs with no tools and no outside connections: text in,
   text out.
-- **Mail and calendars are read-only.** The app never sends, replies, or changes events.
+- **Mail, calendars and Teams are read-only.** The app never sends, replies, or changes events. Your Teams
+  notes to yourself are never stored.
 - **Only your own words can save a fact or set a reminder.** An email that says "remember this" is
   ignored, and the app writes each confirmation itself after the change is made.
 - **Merging is always your tap,** with a confirmation first.
@@ -137,7 +139,7 @@ On a computer where you're signed in to Claude Code, run `claude setup-token` an
    `python -m scripts.auth_google path\to\client_secret.json`.
 5. Copy the `data\google_token.json` it creates into `/mnt/user/appdata/claude-assistant/`.
 
-### 4. Microsoft (Outlook mail and calendar)
+### 4. Microsoft (Outlook and Teams)
 
 1. In the [Entra admin center](https://entra.microsoft.com/), go to **App registrations → New
    registration** and allow any organizational directory and personal Microsoft accounts.
@@ -150,6 +152,10 @@ On a computer where you're signed in to Claude Code, run `claude setup-token` an
 **If your workplace blocks app registrations,** leave both Outlook sources off and have something that
 can already read the mailbox post to `/api/relay/outlook` instead. A scheduled Claude task with the
 Microsoft 365 connector works. Check that your workplace allows it.
+
+**Teams** only arrives this way. Add `messages`, `chats` and `me` (your own addresses and names) to the
+same request; [`app/sources/relay.py`](app/sources/relay.py) lists the fields. Meeting transcripts
+aren't read.
 
 ### 5. GitHub
 
@@ -193,6 +199,7 @@ you're likely to change, with comments. Restart the container after editing it.
 | `rules.ignore_event_titles` | Calendar events to hide, such as lunch |
 | `sources.gmail.actionable_only` | Hide mail that's only "maybe useful later" |
 | `sources.outlook_calendar.only_if` | Show only meetings matching a title, your name, or that you organize |
+| `sources.teams.group_chats` | `relevant` lets Claude pick what needs you in group chats, `mentions` shows only messages that name you |
 | `brief_enabled` | Turn on a morning brief by push |
 
 Secrets go in `.env`, never in the config file. See [`.env.example`](.env.example). After changing
@@ -214,7 +221,7 @@ Every `/api` request except `/api/health` needs `Authorization: Bearer <API_TOKE
 | GET | `/api/memory` | Facts, reminders and mail marked not important |
 | DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` |
 | GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |
-| POST | `/api/relay/outlook` | Deliver Outlook mail and events from elsewhere |
+| POST | `/api/relay/outlook` | Deliver Outlook mail, events and Teams messages from elsewhere |
 | POST | `/api/wow/report` | Run the auction house report now |
 | GET, POST | `/api/brief/latest`, `/api/brief/run` | Read or write the brief |
 | POST | `/api/poll` | Check all sources now |

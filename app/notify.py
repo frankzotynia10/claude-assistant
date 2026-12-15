@@ -12,7 +12,7 @@ from .db import DB
 
 log = logging.getLogger(__name__)
 ICONS = {"email": "email", "event": "calendar", "pr": "octopus", "task": "white_check_mark", "mention": "speech_balloon", "fat": "factory",
-         "reminder": "alarm_clock"}
+         "reminder": "alarm_clock", "message": "speech_balloon"}
 
 
 def _ntfy(cfg: Config, title: str, message: str, priority: int, click: str, tags: list[str] | None) -> bool:

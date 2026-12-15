@@ -48,6 +48,8 @@ sources:
     #   title_contains: ["tech call"]
     #   organizer: true                  # meetings you organize
     #   description_mentions: ["Alex"]   # whole words, e.g. your name
+  teams:                    # arrives with relayed Outlook data, see README
+    group_chats: relevant   # or mentions: only group messages that name you
   github:
     enabled: true
     repos: []               # empty = every open PR that involves you

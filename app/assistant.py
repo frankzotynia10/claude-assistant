@@ -62,7 +62,7 @@ class Assistant:
             self._poll_lock.release()
 
     def ingest(self, body) -> dict:
-        """Store Outlook mail and events relayed by the cloud task, then triage and alert."""
+        """Store Outlook mail, events and Teams messages relayed by the cloud task, then triage and alert."""
         from .sources import relay
 
         now = utcnow()
@@ -81,6 +81,16 @@ class Assistant:
                     self.db.set_source_status(name, "ok", f"{len(items)} relayed by the cloud task, "
                                                           f"{changed} new or changed")
                 out[name] = changed
+            if body.me is not None:
+                stored = {i["external_id"]: i for i in self.db.q(
+                    "SELECT * FROM items WHERE source=?", (relay.TEAMS_SOURCE,))}
+                items, answered = relay.teams_items(body, tz, stored)
+                for cid in answered:
+                    self.db.retire(relay.TEAMS_SOURCE, cid)
+                out["teams"] = self.db.upsert_items(items, utcnow().isoformat())
+                self.db.set_source_status(relay.TEAMS_SOURCE, "ok",
+                                          f"{len(body.messages)} messages relayed by the cloud task, "
+                                          f"{out['teams']} chats new or changed")
             alerts = run_triage(self.db, self.cfg, self.llm, now)
             if alerts and alert_items(self.cfg, self.db, alerts):
                 self.db.mark_notified([a["id"] for a in alerts])

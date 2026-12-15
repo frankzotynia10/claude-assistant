@@ -1,4 +1,4 @@
-"""Outlook mail and calendar relayed in by a cloud scheduled task.
+"""Outlook mail, calendar and Teams messages relayed in by a cloud scheduled task.
 
 Work tenants often block app registrations, so the assistant can't sign in to Microsoft Graph
 itself. An hourly cloud task reads the mailbox through Claude's Microsoft 365 connector and
@@ -7,6 +7,7 @@ untrusted data: only known fields are read, and every string is length-capped.
 """
 from __future__ import annotations
 
+import re
 from datetime import datetime, timezone
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -17,6 +18,8 @@ from .base import Item, parse_when
 
 MAIL_SOURCE = "outlook_mail"
 CAL_SOURCE = "outlook_calendar"
+TEAMS_SOURCE = "teams"
+KEEP_MESSAGES = 6  # per chat
 
 
 def _s(v: Any, n: int) -> str:
@@ -57,10 +60,45 @@ class RelayEvent(BaseModel):
     summary: str | None = None  # start of the description
 
 
+class RelayPerson(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    displayName: str | None = None
+    email: str | None = None
+
+
+class RelayMessage(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(min_length=1, max_length=100)
+    uri: str = Field(default="", max_length=1000)
+    chatId: str | None = None  # absent for channel posts
+    summary: str | None = None
+    createdDateTime: str
+    sender: RelayPerson | None = Field(default=None, alias="from")
+    webUrl: str | None = None
+
+
+class RelayChat(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    id: str = Field(max_length=400)
+    chatType: str | None = None  # oneOnOne | group | meeting
+    topic: str | None = None
+
+
+class RelayOwner(BaseModel):
+    """Who "me" is in Teams: tells your own replies apart and spots mentions of you."""
+    model_config = ConfigDict(extra="ignore")
+    emails: list[str] = Field(default_factory=list, max_length=10)
+    names: list[str] = Field(default_factory=list, max_length=10)
+
+
 class RelayBody(BaseModel):
     model_config = ConfigDict(extra="ignore")
     emails: list[RelayMail] = Field(default_factory=list, max_length=100)
     events: list[RelayEvent] = Field(default_factory=list, max_length=150)
+    messages: list[RelayMessage] = Field(default_factory=list, max_length=200)
+    chats: list[RelayChat] = Field(default_factory=list, max_length=100)
+    # Sent only when Teams was read, so a failed read doesn't look like a quiet hour.
+    me: RelayOwner | None = None
     # True when `events` is every event in the lookahead window, so missing ones can be retired.
     events_complete: bool = False
 
@@ -132,3 +170,67 @@ def event_items(events: list[RelayEvent], tz: ZoneInfo) -> list[Item]:
                   "notes": " ".join(_s(ev.summary, 2000).split())[:600]},
         ))
     return out
+
+
+def _conversation(m: RelayMessage) -> tuple[str, str]:
+    """(stable id, kind) of the chat or channel a message belongs to."""
+    if m.chatId:
+        if m.chatId.endswith("@unq.gbl.spaces"):
+            return m.chatId, "oneOnOne"
+        return m.chatId, "meeting" if m.chatId.startswith("19:meeting_") else "group"
+    return m.uri.rsplit("/messages/", 1)[0], "channel"
+
+
+def teams_items(body: RelayBody, tz: ZoneInfo, stored: dict[str, dict]) -> tuple[list[Item], list[str]]:
+    """One item per conversation that has messages you haven't answered.
+
+    `stored` is the items already filed, by conversation id. Returns the items to save and the ids
+    of conversations you have since replied in. Notes to yourself are never read.
+    """
+    me = body.me or RelayOwner()
+    mine = {e.strip().lower() for e in me.emails if e.strip()}
+    names = [n.strip() for n in me.names if n.strip()]
+    chats = {c.id: c for c in body.chats}
+    convs: dict[str, list[tuple[str, RelayMessage]]] = {}
+    for m in body.messages:
+        cid, _ = _conversation(m)
+        if not cid or cid.startswith("48:"):  # 48:notes is the chat with yourself
+            continue
+        convs.setdefault(cid, []).append((parse_when(m.createdDateTime, tz).isoformat(), m))
+
+    items, answered = [], []
+    for cid, msgs in convs.items():
+        msgs.sort(key=lambda x: (x[0], x[1].id))
+        kind = (chats[cid].chatType if cid in chats else None) or _conversation(msgs[0][1])[1]
+        topic = _s(chats[cid].topic, 120) if cid in chats else ""
+        is_me = lambda m: bool(m.sender and _s(m.sender.email, 200).lower() in mine)
+        my_last = max((at for at, m in msgs if is_me(m)), default="")
+        if kind == "channel":  # posting in a channel isn't answering everyone in it
+            my_last = ""
+        old = stored.get(cid)
+        seen = old["ts"] if old else ""
+        fresh = [
+            {"at": at, "who": _s(m.sender and (m.sender.displayName or m.sender.email), 80) or "Someone",
+             "email": _s(m.sender and m.sender.email, 200), "url": _link(m.webUrl),
+             "text": " ".join(_s(m.summary, 500).split()) or "(a file, picture or reaction)"}
+            for at, m in msgs if not is_me(m) and at > my_last and at > seen
+        ]
+        if old and my_last > seen:
+            answered.append(cid)
+        if not fresh:
+            continue
+        # Add to what's still waiting; after you reply or clear it, only newer messages count.
+        waiting = old["meta"].get("messages", []) if old and old["status"] == "new" and my_last <= seen else []
+        keep = (waiting + fresh)[-KEEP_MESSAGES:]
+        last = keep[-1]
+        people = list(dict.fromkeys(m["who"] for m in keep))
+        text = "\n".join(m["text"] if kind == "oneOnOne" else f"{m['who']}: {m['text']}" for m in keep)
+        mentioned = any(re.search(rf"(?<!\w){re.escape(n)}(?!\w)", m["text"], re.I) for n in names for m in keep)
+        items.append(Item(
+            source=TEAMS_SOURCE, external_id=cid, kind="message",
+            title=last["who"] if kind == "oneOnOne" else topic or ", ".join(people[:3]),
+            body=text[-1500:], url=last["url"], ts=last["at"],
+            meta={"from": f"{last['who']} <{last['email']}>" if last["email"] else last["who"],
+                  "chat": kind, "mentioned": mentioned, "messages": keep},
+        ))
+    return items, answered

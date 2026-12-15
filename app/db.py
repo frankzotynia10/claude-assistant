@@ -193,6 +193,10 @@ class DB:
             (source, kind, seen_at),
         )
 
+    def retire(self, source: str, external_id: str) -> None:
+        self.x("UPDATE items SET status='gone' WHERE source=? AND external_id=? AND status='new'",
+               (source, external_id))
+
     def get_item(self, item_id: int) -> dict[str, Any] | None:
         rows = self.q("SELECT * FROM items WHERE id=?", (item_id,))
         return rows[0] if rows else None

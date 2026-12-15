@@ -88,6 +88,8 @@
   .reason { color: var(--muted); font-size: 14px; margin-top: 4px; }
   .more { grid-column: 2; display: none; margin-top: 10px; }
   .item.open .more { display: block; }
+  .said { border-left: 2px solid var(--raised); padding-left: 12px; margin-bottom: 12px; font-size: 15px; word-break: break-word; }
+  .said p { margin: 0 0 6px; } .said b { font-weight: 600; color: var(--muted); }
   .item.leaving { opacity: 0; transform: translateX(24px); transition: .25s ease; }
 
   .btns { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -338,7 +340,8 @@ function prStrip(prs) {
 }
 
 // ---- inbox ----
-const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana", fat: "FAT", reminder: "Reminder" };
+const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana", fat: "FAT", reminder: "Reminder", message: "Teams" };
+const CHAT = { oneOnOne: "Direct message", meeting: "Meeting chat", channel: "Channel" };
 const LEVEL = { high: "Needs you", normal: "Worth a look", low: "Low priority" };
 
 function itemRow(it) {
@@ -352,7 +355,7 @@ function itemRow(it) {
   };
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
-  const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : (it.meta && it.meta.repo) || "";
+  const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : it.kind === "message" ? `${CHAT[it.meta.chat] || "Group chat"} · ${when(it.ts)}` : (it.meta && it.meta.repo) || "";
   // On a phone, Outlook items open the Outlook app (its inbox or calendar: Microsoft has no link
   // to one message). A computer may not have the app, so there it's the exact item on the web.
   const app = !isPhone ? null : it.source === "outlook_mail" ? "ms-outlook://emails" : it.source === "outlook_calendar" ? "ms-outlook://events" : null;
@@ -375,7 +378,9 @@ function itemRow(it) {
     el("div", { class: "t" }, it.title),
     el("div", { class: "meta" }, el("span", { class: `lvl ${it.priority}` }, KIND[it.kind] || it.kind), meta ? " · " + meta : ""),
     it.reason && it.reason !== KIND[it.kind] ? el("div", { class: "reason" }, it.reason) : null);
-  row.append(box, body, el("div", { class: "more" }, btns, out));
+  const said = it.kind === "message" ? el("div", { class: "said" }, (it.meta.messages || []).map(m =>
+    el("p", {}, it.meta.chat === "oneOnOne" ? null : el("b", {}, m.who + " "), m.text))) : null;
+  row.append(box, body, el("div", { class: "more" }, said, btns, out));
   swipeLeft(row, () => setStatus("dismissed"));
   row.dataset.priority = it.priority;
   return row;
