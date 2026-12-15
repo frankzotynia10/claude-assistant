@@ -27,12 +27,13 @@ Everything that needs you, sorted into **Needs you** and **Worth a look**. The "
 low-priority items. New "Needs you" items are pushed to your phone.
 
 - Tap an item to expand it, tick the box when it's done, or swipe left to dismiss it.
-- Pull down to check all sources right away.
+- Pull down to check sources right away. [Relayed](#relaying-outlook-and-teams) Outlook and Teams data
+  only updates when the next delivery arrives.
 
 | Source | What shows up |
 |---|---|
 | **Gmail, Outlook mail** | Mail that needs a reply or action. Newsletters, sign-in alerts, codes and receipts are filtered out. |
-| **Google Calendar, Outlook calendar** | Upcoming events, clashes across all calendars, and invites waiting for a reply. Can be limited to the meetings you care about. |
+| **Google Calendar, Outlook calendar** | Upcoming events, clashes across all calendars (the same event on two calendars doesn't count), and invites waiting for a reply. Can be limited to the meetings you care about. |
 | **Teams** | Chats waiting on you: direct messages, mentions, and group questions aimed at you. One item per chat, and it clears itself once you reply. |
 | **GitHub** | Open pull requests that involve you, with failing checks and review requests first. |
 | **Asana** | Factory acceptance tests due this week: project, day and who runs each one. |
@@ -40,9 +41,9 @@ low-priority items. New "Needs you" items are pushed to your phone.
 **It learns what you ignore.** Tap **Not important** on an email and the sorter uses it as an example
 from then on. Automated senders marked twice are skipped automatically. People never are.
 
-**Pull requests** can be merged from the app. It re-checks first and refuses
-drafts, conflicts, and checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to
-explain why and propose a patch.
+**Pull requests** can be merged from the app. It re-checks first and refuses drafts, conflicts, and
+checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to explain
+why and propose a patch.
 
 ### Connectors
 
@@ -51,7 +52,9 @@ explain why and propose a patch.
 - Switch a connector on or off. Switching it off hides its items until you switch it back on.
 - Change its settings, such as which repositories or calendars to read.
 - Paste or replace a GitHub or Asana token.
-- Add your own, with no code:
+- Test any connector the app checks itself. Relayed ones and private addresses have no Test button,
+  because their items are sent to the app.
+- Add up to 20 of your own, with no code:
 
 | Type | What it's for |
 |---|---|
@@ -60,7 +63,11 @@ explain why and propose a patch.
 | **Private address** | A secret web address that Home Assistant, n8n or a script can [send items to](#private-addresses). |
 
 Changes to a connector that's on are tested first and only saved if they work. No restart is needed.
-Services that need their own sign-in, like Slack, still need a new file in `app/sources/`.
+If one stops working, the **Status** tab says so.
+
+Two things can't be done from this page: signing in to Google or Microsoft, which is part of
+[Setup](#setup), and adding a service with its own sign-in, like Slack, which needs a new file in
+`app/sources/`.
 
 ### Ask and Memory
 
@@ -115,10 +122,12 @@ calls and tokens used.
   ignored, and the app writes each confirmation itself after the change is made.
 - **Merging is always your tap,** with a confirmation first.
 - **Your data stays on your server,** in one SQLite file. Claude is sent the text it needs to sort
-  mail, answer a question or suggest a fix.
+  mail and chats, answer a question or suggest a fix. If you relay Outlook or Teams, that data also
+  passes through whatever you use to relay it.
 - **Saved tokens and private links stay on the server.** The Connectors page can replace them but never
   shows them again.
-- **Every API call needs your token,** except a private address you made, which can only add items. The app can also require
+- **Every API call needs your token,** except a private address you made, which can only add
+  or update its own items. The app can also require
   [Cloudflare Access](#7-phone-app-and-push-notifications) for anything arriving from the internet.
 
 ## Setup
@@ -170,19 +179,54 @@ On a computer where you're signed in to Claude Code, run `claude setup-token` an
 4. Save the Application (client) ID as `MS_CLIENT_ID`, restart, then run
    `docker exec -it claude-assistant python -m scripts.auth_microsoft` and follow the link.
 
-**If your workplace blocks app registrations,** leave both Outlook sources off and have something that
-can already read the mailbox post to `/api/relay/outlook` instead. A scheduled Claude task with the
-Microsoft 365 connector works. Check that your workplace allows it.
+This covers Outlook only. For Teams, or if your workplace blocks app registrations, use the relay below.
 
-**Teams** only arrives this way. Add `messages`, `chats` and `me` (your own addresses and names) to the
-same request; [`app/sources/relay.py`](app/sources/relay.py) lists the fields. Meeting transcripts
-aren't read.
+#### Relaying Outlook and Teams
+
+Something that can already read your mailbox and chats sends them to the app. A scheduled Claude task
+with the Microsoft 365 connector works. Check that your workplace allows it.
+
+1. If you skipped the app registration, set `enabled: false` for `outlook_mail` and `outlook_calendar`.
+   Leave `relay` on.
+2. Schedule the task to collect recent mail, upcoming events and Teams messages. Data is only as fresh
+   as its last run, so an hourly task can be an hour behind. If it pauses overnight, have the first run
+   of the day look back over the whole gap.
+3. Have it deliver to `/api/relay/outlook`. A cloud task can't reach a home server directly, so pass the
+   data through something on your network that can, such as an n8n webhook.
+
+```json
+{
+  "emails": [{"id": "m1", "subject": "Contract renewal", "sender": "dana@example.com",
+              "senderName": "Dana Ruiz", "receivedDateTime": "2026-03-02T14:05:00Z",
+              "summary": "Can you sign by Friday?"}],
+  "events": [{"id": "e1", "subject": "Site visit",
+              "start": {"dateTime": "2026-03-03T15:00:00", "timeZone": "UTC"},
+              "end": {"dateTime": "2026-03-03T16:00:00", "timeZone": "UTC"}}],
+  "events_complete": true,
+  "messages": [{"id": "1772460300000", "chatId": "19:abc@thread.v2",
+                "createdDateTime": "2026-03-02T14:05:00Z", "summary": "Are you free at 3?",
+                "from": {"displayName": "Sam Lee", "email": "sam@example.com"}}],
+  "chats": [{"id": "19:abc@thread.v2", "chatType": "group", "topic": "Install crew"}],
+  "me": {"emails": ["alex@example.com"], "names": ["Alex Kim", "Alex"]}
+}
+```
+
+- Every part is optional. [`app/sources/relay.py`](app/sources/relay.py) lists all the fields.
+- Set `events_complete` only when `events` holds every upcoming event. Any that are missing are then
+  treated as canceled.
+- Teams messages are ignored without `me`, which is how the app knows your replies and mentions of you.
+  Include your own messages, so a chat clears once you've answered it.
+- Sending the same message twice is fine. Teams search can miss messages, so it helps to look back
+  further than the last run, or to read busy chats directly.
+- Your notes to yourself are dropped on arrival, but it's better not to send them at all.
+- Meeting transcripts aren't supported.
 
 ### 5. GitHub
 
 Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with read access to
 Pull requests, Commit statuses, Actions, Contents and Metadata. Paste it under **Status → Connectors →
-GitHub**, or save it as `GITHUB_TOKEN`. To use the Merge button, give it write access to Pull requests and Contents.
+GitHub**, or save it as `GITHUB_TOKEN`. To use the Merge button, give it write access to Pull requests
+and Contents.
 
 ### 6. Asana and Discord (optional)
 
@@ -247,11 +291,11 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 | GET | `/api/memory` | Facts, reminders and mail marked not important |
 | DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` |
 | GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |
-| POST | `/api/relay/outlook` | Deliver Outlook mail, events and Teams messages from elsewhere |
+| POST | `/api/relay/outlook` | [Deliver Outlook mail, events and Teams messages](#relaying-outlook-and-teams) |
 | POST | `/api/wow/report` | Run the auction house report now |
 | GET, POST | `/api/brief/latest`, `/api/brief/run` | Read or write the brief |
 | GET, POST | `/api/connectors` | List connectors, or add one: `{"type", "name", "link", "settings"}` |
-| PUT, DELETE | `/api/connectors/{id}` | Change one (`enabled`, `name`, `settings`, `link`, `token`), or remove one you added |
+| PUT, DELETE | `/api/connectors/{id}` | Change one (`enabled`, `name`, `settings`, `link`, `token`, or `forget_token` to go back to the one in `.env`), or remove one you added |
 | POST | `/api/connectors/{id}/test` | Try it, with unsaved changes if given |
 | POST | `/api/connectors/{id}/address` | Replace a private address |
 | POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
@@ -287,7 +331,7 @@ $env:DATA_DIR="data"; $env:API_TOKEN="dev"; .venv\Scripts\uvicorn app.main:app -
 |---|---|
 | `app/main.py` | API and schedule |
 | `app/assistant.py` | Ties sources, sorting, alerts and Claude together |
-| `app/sources/` | One file per service. Add a new source here |
+| `app/sources/` | One file per service. Add a new source here. `custom.py` has calendar links and feeds, `relay.py` has relayed Outlook and Teams |
 | `app/connectors.py`, `app/settings.py` | The Connectors page and what it saves |
 | `app/triage.py` | The rules, and the prompt for mail they can't settle |
 | `app/memory.py` | Facts, reminders, and learning from "Not important" |
