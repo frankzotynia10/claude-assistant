@@ -11,7 +11,7 @@ from .config import Config
 from .db import DB
 
 log = logging.getLogger(__name__)
-ICONS = {"email": "email", "event": "calendar", "pr": "octopus", "task": "white_check_mark", "mention": "speech_balloon"}
+ICONS = {"email": "email", "event": "calendar", "pr": "octopus", "task": "white_check_mark", "mention": "speech_balloon", "fat": "factory"}
 
 
 def _ntfy(cfg: Config, title: str, message: str, priority: int, click: str, tags: list[str] | None) -> bool:

@@ -123,6 +123,10 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
         if meta.get("author") in r.low_priority_pr_authors:
             return "low", f"Bot PR, checks {meta.get('checks')}"
         return "normal", f"Checks {meta.get('checks')}"
+    if kind == "fat":
+        d = date.fromisoformat(meta["due_on"])
+        when = "today" if d == today else "tomorrow" if (d - today).days == 1 else f"{d:%A %b} {d.day}"
+        return "normal", f"FAT {when} · {meta.get('assignee', 'Unassigned')}"
     if kind == "mention":
         return "high", "Someone is waiting on you in Asana"
     if kind == "task":

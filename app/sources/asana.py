@@ -1,26 +1,38 @@
-"""Asana comments that @mention you, from the last week. Assigned tasks are left to Asana itself."""
+"""Factory Acceptance Tests (FATs) due this week, across the whole Asana workspace.
+
+One item per FAT task, showing the customer project, the day and who runs it. That is all the
+owner wants from Asana; mentions and assigned tasks are left to Asana itself.
+"""
 from __future__ import annotations
 
-import html
 import os
 import re
-from datetime import timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 
 from .base import FetchContext, FetchResult, Item, SourceNotConfigured
 
 API = "https://app.asana.com/api/1.0"
-LOOKBACK_DAYS = 7
-_TAGS = re.compile(r"<[^>]+>")
+CODE = re.compile(r"\s*<[^<>]*>\s*$")  # trailing project codes like "<S12345>"
 
 
-def mentions(html_text: str, user_gid: str) -> bool:
-    return f'data-asana-gid="{user_gid}"' in (html_text or "")
+def week_window(today: date) -> tuple[date, date]:
+    """Monday to Sunday of this week; on Saturday and Sunday, next week."""
+    start = today - timedelta(days=today.weekday())
+    if today.weekday() >= 5:
+        start += timedelta(days=7)
+    return start, start + timedelta(days=6)
 
 
-def plain(html_text: str) -> str:
-    return " ".join(html.unescape(_TAGS.sub("", html_text or "")).split())
+def project_name(projects: list[str], skip: list[str]) -> str:
+    keep = [p for p in projects if p not in skip] or projects
+    return CODE.sub("", keep[0]).strip() if keep else "(no project)"
+
+
+def is_fat(name: str, patterns: list[str]) -> bool:
+    n = (name or "").lower()
+    return any(p.strip() and p.strip().lower() in n for p in patterns)
 
 
 class AsanaSource:
@@ -30,37 +42,36 @@ class AsanaSource:
         token = os.environ.get("ASANA_TOKEN")
         if not token:
             raise SourceNotConfigured("ASANA_TOKEN is not set.")
-        since = (ctx.now - timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        c = ctx.cfg.sources.asana
+        start, end = week_window(ctx.now.astimezone(ctx.tz).date())
         items = []
-        with httpx.Client(base_url=API, timeout=30, headers={"Authorization": f"Bearer {token}"}) as c:
-            me = c.get("/users/me", params={"opt_fields": "gid,workspaces"})
-            me.raise_for_status()
-            me = me.json()["data"]
-            ws = ctx.cfg.sources.asana.workspace_gid or me["workspaces"][0]["gid"]
-            # Being @mentioned makes you a follower, so followed tasks touched this week cover it.
-            r = c.get(f"/workspaces/{ws}/tasks/search", params={
-                "followers.any": "me", "modified_at.after": since, "limit": 100,
-                "opt_fields": "name,permalink_url,projects.name",
+        with httpx.Client(base_url=API, timeout=30, headers={"Authorization": f"Bearer {token}"}) as client:
+            ws = c.workspace_gid
+            if not ws:
+                me = client.get("/users/me", params={"opt_fields": "workspaces"})
+                me.raise_for_status()
+                ws = me.json()["data"]["workspaces"][0]["gid"]
+            r = client.get(f"/workspaces/{ws}/tasks/search", params={
+                "text": c.fat_search, "completed": "false",
+                "due_on.after": (start - timedelta(days=1)).isoformat(),
+                "due_on.before": (end + timedelta(days=1)).isoformat(),
+                "opt_fields": "name,due_on,assignee.name,projects.name,permalink_url",
+                "sort_by": "due_date", "sort_ascending": "true", "limit": 100,
             })
             r.raise_for_status()
             for t in r.json()["data"]:
-                s = c.get(f"/tasks/{t['gid']}/stories", params={
-                    "opt_fields": "type,created_at,created_by.gid,created_by.name,html_text",
-                })
-                s.raise_for_status()
-                for st in s.json()["data"]:
-                    author = st.get("created_by") or {}
-                    if (st.get("type") != "comment" or st.get("created_at", "") < since
-                            or author.get("gid") == me["gid"] or not mentions(st.get("html_text"), me["gid"])):
-                        continue
-                    who = author.get("name") or "Someone"
-                    items.append(Item(
-                        source=self.name, external_id=st["gid"], kind="mention",
-                        title=f"{who} mentioned you: {t['name'] or '(untitled task)'}",
-                        body=plain(st.get("html_text"))[:300],
-                        url=t.get("permalink_url", ""),
-                        ts=st["created_at"],
-                        meta={"from": who, "projects": [p["name"] for p in t.get("projects", [])]},
-                    ))
-        # "task" stays authoritative so the assigned tasks shown before are cleared out.
-        return FetchResult(items, {"task", "mention"})
+                due = t.get("due_on")
+                if not due or not is_fat(t["name"], c.fat_titles) or not (start <= date.fromisoformat(due) <= end):
+                    continue
+                projects = [p["name"] for p in t.get("projects", [])]
+                who = (t.get("assignee") or {}).get("name") or "Unassigned"
+                items.append(Item(
+                    source=self.name, external_id=t["gid"], kind="fat",
+                    title=project_name(projects, c.skip_projects),
+                    body=t["name"].strip(),
+                    url=t.get("permalink_url", ""),
+                    ts=datetime.fromisoformat(due + "T12:00:00+00:00").isoformat(),
+                    meta={"due_on": due, "assignee": who, "projects": projects},
+                ))
+        # Mentions and tasks from earlier versions are retired along with FATs no longer due.
+        return FetchResult(items, {"fat", "mention", "task"})

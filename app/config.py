@@ -80,8 +80,12 @@ class GitHubConfig(BaseModel):
 
 
 class AsanaConfig(BaseModel):
+    """Factory Acceptance Tests due this week, workspace-wide."""
     enabled: bool = False
     workspace_gid: str = ""
+    fat_search: str = "Factory Acceptance Test"  # Asana search text
+    fat_titles: list[str] = Field(default_factory=lambda: ["Conduct Factory Acceptance Test"])  # name contains
+    skip_projects: list[str] = Field(default_factory=lambda: ["Resource Calendar"])  # not shown as the project
 
 
 class SourcesConfig(BaseModel):

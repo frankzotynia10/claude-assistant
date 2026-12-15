@@ -246,9 +246,18 @@ def test_rules_rejudge_already_triaged_email(tmp_path):
     assert db.q("SELECT priority FROM items")[0]["priority"] == "ignore"
 
 
-def test_asana_mentions():
-    from app.sources.asana import mentions, plain
-    html_text = '<body><a data-asana-gid="42" data-asana-accessible="true" data-asana-type="user">@Frank</a> can you check &amp; sign?</body>'
-    assert mentions(html_text, "42") and not mentions(html_text, "4")
-    assert plain(html_text) == "@Frank can you check & sign?"
-    assert rule_priority(item("mention", {"from": "Dana"}), cfg(), TODAY, {})[0] == "high"
+def test_asana_fats():
+    from datetime import date
+    from app.sources.asana import is_fat, project_name, week_window
+    assert week_window(date(2026, 12, 16)) == (date(2026, 12, 14), date(2026, 12, 20))  # Wednesday
+    assert week_window(date(2026, 12, 19)) == (date(2026, 12, 21), date(2026, 12, 27))  # Saturday: next week
+    titles = ["Conduct Factory Acceptance Test"]
+    assert is_fat("Conduct Factory Acceptance Test (FAT)", titles)
+    assert not is_fat("Example FAT Setup and System Integration (In-House)", titles)
+    assert not is_fat("Generate FAT (Final) / SAT (Draft) Form", titles)
+    assert project_name(["Resource Calendar", "Example Control Room Upgrade <S12345>"], ["Resource Calendar"]) \
+        == "Example Control Room Upgrade"
+    assert project_name(["Resource Calendar"], ["Resource Calendar"]) == "Resource Calendar"
+    fat = item("fat", {"due_on": "2026-12-16", "assignee": "Sam Lee"})
+    assert rule_priority(fat, cfg(), date(2026, 12, 14), {}) == ("normal", "FAT Wednesday Dec 16 · Sam Lee")
+    assert rule_priority(fat, cfg(), date(2026, 12, 15), {})[1] == "FAT tomorrow · Sam Lee"
