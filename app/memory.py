@@ -336,10 +336,12 @@ def split_reply(reply: str) -> tuple[str, list[dict]]:
     return "\n".join(text).strip(), actions[:MAX_ACTIONS]
 
 
-def apply(db: DB, cfg: Config, actions: list[dict], asked: str, now: datetime) -> list[str]:
-    """Carry out the actions the owner's words (`asked`) call for; returns confirmations."""
+def apply(db: DB, cfg: Config, actions: list[dict], asked: str, now: datetime,
+          allowed: set[str] | None = None) -> list[str]:
+    """Carry out the actions the owner's words (`asked`) call for; returns confirmations.
+    `allowed` is for a caller that has already checked what they call for."""
     out = []
-    wants = {do for do, words in INTENT.items() if words.search(asked)}
+    wants = allowed or {do for do, words in INTENT.items() if words.search(asked)}
     if "remind" in wants and any(a.get("do") == "remind" for a in actions):
         wants.add("cancel")  # "actually make it 3pm": moving one is a cancel plus a new reminder
     for a in actions:

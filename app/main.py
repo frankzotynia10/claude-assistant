@@ -435,14 +435,13 @@ def _receive(key: str, note: dict) -> None:
 
 
 class SiriBody(BaseModel):
-    remind: str = Field(default="", max_length=2000)
-    ask: str = Field(default="", max_length=2000)
+    say: str = Field(max_length=2000)
 
 
 @app.post("/api/siri/{key}")
 def siri(key: str, body: SiriBody):
-    """A spoken reminder or question. Answers in plain text for Siri to read out."""
-    answer = connectors.spoken(key, "ask" if body.ask else "remind", body.ask or body.remind)
+    """Something said to Siri. Answers in plain text for it to read out (see app/voice.py)."""
+    answer = connectors.hear(key, body.say)
     if answer is None:
         raise HTTPException(404, "No such address.")
     return PlainTextResponse(answer)

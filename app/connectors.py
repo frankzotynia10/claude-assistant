@@ -25,6 +25,7 @@ from .settings import Store, trying
 from .sources import build_sources
 from .sources.base import FetchContext, Item, SourceError, SourceNotConfigured
 from .sources.custom import clean_link, web_url
+from .voice import Voice
 
 MAX_CUSTOM = 20
 
@@ -82,7 +83,7 @@ TYPES: dict[str, dict[str, Any]] = {
         "about": "Lets Home Assistant, n8n or a script put items in your Inbox.", "fields": []},
     "siri": {
         "name": "Siri shortcut", "link": None,
-        "about": "Say a reminder or ask about your day with an iPhone shortcut.", "fields": []},
+        "about": "Talk to your assistant with an iPhone shortcut.", "fields": []},
 }
 ADDRESSES = {"inbox": "/api/in/", "siri": "/api/siri/"}  # kinds reached by a secret address
 UNUSED = {"inbox": "Nothing received yet", "siri": "Not used yet"}
@@ -156,6 +157,7 @@ class Connectors:
     def __init__(self, cfg: Config, db: DB, assistant: Assistant, store: Store):
         self.cfg, self.db, self.assistant, self.store = cfg, db, assistant, store
         self.lock = threading.Lock()  # one change at a time
+        self.voice = Voice(assistant)
 
     # ---- reading -----------------------------------------------------------
 
@@ -390,13 +392,13 @@ class Connectors:
         return next((c for c in self.cfg.custom if c.type == kind and c.enabled
                      and secrets.compare_digest(c.key_hash, h)), None)
 
-    def spoken(self, key: str, kind: str, said: str) -> str | None:
-        """Siri's question or reminder; None if the address isn't one of ours."""
+    def hear(self, key: str, said: str) -> str | None:
+        """Something said to Siri; None if the address isn't one of ours."""
         c = self.behind(key, "siri")
         if c is None:
             return None
-        answer = self.assistant.spoken(kind, said)
-        self.db.set_source_status(c.id, "ok", "Last reminder" if kind == "remind" else "Last question")
+        answer = self.voice.hear(c.key_hash, said)
+        self.db.set_source_status(c.id, "ok", "Last used")
         return answer
 
     def receive(self, key: str, note: dict) -> None:

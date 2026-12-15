@@ -832,11 +832,12 @@ function siriCard(path, behindAccess) {
     code, el("div", { class: "btns", style: "margin:10px 0" }, copyButton(full, code)),
     el("label", {}, "In the Shortcuts app"),
     el("ol", { class: "steps" },
-      step("Tap + and name it ", b("Assistant reminder"), ". That's what you say to Siri."),
-      step("Add ", b("Ask for Input"), " with the question “What's the reminder?”"),
-      step("Add ", b("Get Contents of URL"), " and paste the address. Open its options: Method ", b("POST"), ", Request Body ", b("JSON"), ", then add a Text field with the key ", b("remind"), " and the value ", b("Ask for Input"), "."),
-      step("Add ", b("Speak Text"), " with ", b("Contents of URL"), "."),
-      step("For questions, duplicate it, name it ", b("Ask Assistant"), " and change the key to ", b("ask"), ".")),
+      step("Tap + and name it ", b("My Assistant"), ". That's what you say to Siri."),
+      step("Add ", b("Ask for Input"), " with the question “Yes?”"),
+      step("Add ", b("Get Contents of URL"), " and paste the address. Open its options: Method ", b("POST"), ", Request Body ", b("JSON"), ", then add a Text field with the key ", b("say"), " and the value ", b("Ask for Input"), "."),
+      step("Add ", b("Text"), " and put ", b("Contents of URL"), " in it."),
+      step("Add ", b("Speak Text"), " with that ", b("Text"), "."),
+      step("To let it ask you back: add ", b("If"), ", set to ", b("Text"), " ", b("ends with"), " ", b("?"), ", and inside it ", b("Run Shortcut"), " with ", b("My Assistant"), ".")),
     behindAccess ? el("div", { class: "hint" }, "One more step, or Cloudflare will block it: in Cloudflare Access, add an application for this site with the path api/siri/* and a Bypass policy for Everyone. Everything else stays behind your sign-in.") : null);
 }
 

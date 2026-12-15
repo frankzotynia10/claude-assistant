@@ -99,14 +99,17 @@ Chat about your day, with follow-up questions:
 ### Siri
 
 Add a **Siri shortcut** under **Status → Connectors**. It gives you a secret address and the steps for
-two iPhone shortcuts:
+one iPhone shortcut. Then talk to it, and it works out whether you want a reminder or an answer:
 
-> **Hey Siri, Assistant reminder** … *What's the reminder?* … **Call Dana tomorrow at 3**
+> **Hey Siri, My Assistant** … *Yes?* … **Call Dana tomorrow at 3** … **Actually make it 4**
 >
-> **Hey Siri, Ask Assistant** … *What do you want to know?* … **What's my afternoon look like?**
+> **Hey Siri, My Assistant** … *Yes?* … **Stretch every weekday** … *What time?* … **10**
 
-The address can only add reminders and answer questions. If Claude can't be reached, a reminder still
-goes on your list, without an alert. If your address is behind Cloudflare Access, it needs
+It remembers what you said for 10 minutes. By voice you can ask questions, add reminders, and change or
+cancel ones you just added; anything else needs the app. If Claude can't be reached, a reminder still
+goes on your list, without an alert. The shortcut also works from the Action button or Back Tap.
+
+If your address is behind Cloudflare Access, it needs
 [one more step](#7-phone-app-and-push-notifications).
 
 ### Reports
@@ -130,7 +133,7 @@ Plain code does all the watching. Claude only sees what the rules can't settle.
 | Checking sources every 20 minutes | Python and each service's API | none |
 | VIPs, newsletters, calendar clashes, failing checks, reminders | Rules | none |
 | Emails and Teams chats the rules can't judge | Haiku, up to 25 per call, once each | small |
-| Ask | Haiku | when you ask |
+| Ask and Siri | Haiku | when you ask |
 | PR fix suggestions | Sonnet | when you tap |
 | Morning brief (off by default) | Sonnet | one call a day |
 
@@ -334,7 +337,7 @@ Every `/api` request except `/api/health`, `/api/in/...` and `/api/siri/...` nee
 | POST | `/api/connectors/{id}/address` | Replace a private address |
 | PUT | `/api/discord` | Choose the Discord channel for the auction house report: `{"webhook"}`, empty to forget it |
 | POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
-| POST | `/api/siri/{key}` | `{"remind": "..."}` or `{"ask": "..."}`. Answers in plain text |
+| POST | `/api/siri/{key}` | `{"say": "..."}`. Answers in plain text, ending in `?` if it needs a reply |
 | POST | `/api/poll` | Check all sources now |
 | GET | `/api/status` | Source health and Claude usage |
 
@@ -371,6 +374,7 @@ $env:DATA_DIR="data"; $env:API_TOKEN="dev"; .venv\Scripts\uvicorn app.main:app -
 | `app/connectors.py`, `app/settings.py` | The Connectors page and what it saves |
 | `app/triage.py` | The rules, and the prompt for mail they can't settle |
 | `app/memory.py` | Facts, reminders, and learning from "Not important" |
+| `app/voice.py` | Conversations through Siri |
 | `app/llm.py` | Runs Claude, enforces the daily cap and records usage |
 | `app/notify.py`, `app/push.py` | Phone notifications |
 | `app/wow.py`, `app/discord.py` | Auction house report |

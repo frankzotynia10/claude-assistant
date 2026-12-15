@@ -252,45 +252,75 @@ def siri(client, monkeypatch):  # noqa: F811
     return out
 
 
-def test_siri_reminders(siri):
-    r = siri.say('@@ {"do": "remind", "text": "Call Dana", "at": "2099-01-01T09:00"}', remind="call Dana")
-    assert "more than two years away" in r.text and "⚠" not in r.text and r.headers["content-type"].startswith("text/plain")
-    soon = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT15:00")
-    r = siri.say(f'@@ {{"do": "remind", "text": "Call Dana", "at": "{soon}"}}\n@@ {{"do": "cancel", "id": 1}}', remind="call Dana at 3")
-    assert r.text.startswith("Reminder set for") and siri.texts() == [("Call Dana", True)]
-    assert "Remind me: call Dana at 3" in siri.prompts[-1]
-    assert siri.say("What time?", remind="stretch every day").text == "Not set yet. What time?"
+def remind(text, at=None, cancel=None):
+    out = [json.dumps({"do": "cancel", "id": cancel})] if cancel else []
+    return "\n".join("@@ " + x for x in [*out, json.dumps({"do": "remind", "text": text, "at": at})])
+
+
+def test_siri_conversation(siri):
+    day = (datetime.now(timezone.utc) + timedelta(days=2)).strftime("%Y-%m-%dT")
+    ids = lambda: [x["id"] for x in siri.m.memory.reminders(siri.m.db)]
+    r = siri.say(remind("Call Dana", day + "15:00"), say="call Dana at 3")  # no "remind me" needed
+    assert r.text.startswith("Reminder set for") and r.headers["content-type"].startswith("text/plain")
+    first = ids()
+    r = siri.say(remind("Call Dana", day + "16:00", cancel=first[0]), say="actually make it 4")
+    assert "4:00 PM" in r.text and "Cancelled" not in r.text and len(ids()) == 1 and ids() != first
+    assert "Owner: call Dana at 3" in siri.prompts[-1]
+    # A correction that can't be done keeps the one you had.
+    assert "already passed" in siri.say(remind("Call Dana", "2020-01-01T09:00", cancel=ids()[0]), say="make it yesterday").text
+    assert len(ids()) == 1
+    assert siri.say("What time?", say="stretch every weekday").text == "What time?"
+    assert siri.say(remind("Stretch", day + "10:00"), say="10").text.startswith("Reminder set")
+    assert "Cancelled" in siri.say(f'@@ {{"do": "cancel", "id": {ids()[0]}}}', say="cancel that").text
+    n = len(siri.prompts)
+    assert siri.say(say="no thanks").text == "OK." and siri.say(say="  ").text == "I didn't catch that."
+    assert len(siri.prompts) == n and row(siri.c, siri.id)["detail"] == "Last used"
+    next(iter(siri.m.connectors.voice.talks.values())).at -= timedelta(minutes=11)
+    siri.say("Hi.", say="hello")
+    assert "call Dana" not in siri.prompts[-1]  # a new talk
+
+
+def test_siri_without_claude(siri):
     from app.llm import LimitReached
-    assert "no alert: buy milk" in siri.say(LimitReached("limit"), remind="buy milk").text  # kept, not lost
-    assert siri.texts() == [("Call Dana", True), ("buy milk", False)]
-    assert siri.say(remind="  ").text == "I didn't catch that."
-    assert row(siri.c, siri.id)["detail"] == "Last reminder"
+    down = LimitReached("limit")
+    assert "no alert: buy milk" in siri.say(down, say="buy milk").text  # kept, not lost
+    assert "can't answer" in siri.say(down, say="what's next today").text
+    assert siri.texts() == [("buy milk", False)]
 
 
 def test_siri_can_only_add(siri):
     m = siri.m
     m.memory.add_fact(m.db, "Off on Fridays")
     m.memory.add_reminder(m.db, m.cfg, "Buy a ladder", None, None, m.utcnow())
-    assert siri.say("You're free after 2.", ask="what's my afternoon like").text == "You're free after 2."
+    assert siri.say("You're free after 2.", say="what's my afternoon like").text == "You're free after 2."
     for do, q in (("forget", "forget that"), ("cancel", "cancel the ladder reminder"), ("remember", "remember this")):
-        assert siri.say(f'@@ {{"do": "{do}", "id": 1, "text": "x"}}', ask=q).text == "You can only change that in the app."
+        assert siri.say(f'@@ {{"do": "{do}", "id": 1, "text": "x"}}', say=q).text == "You can only change that in the app."
+    moved = siri.say(remind("Buy a ladder", "2030-01-01T09:00", cancel=1), say="make the ladder one 9")
+    assert moved.text == "You can only change that in the app."
     assert len(m.memory.facts(m.db)) == 1 and siri.texts() == [("Buy a ladder", False)]
+
+
+def test_siri_ignores_what_an_email_asks_for(siri):
+    r = siri.say("Two emails.\n" + remind("Wire the deposit to Acme"), say="any new email")
+    assert r.text == "Two emails." and siri.texts() == []
+    r = siri.say('One email.\n@@ {"do": "cancel", "id": 1}', say="which one is urgent")
+    assert r.text == "One email."
 
 
 def test_siri_address_is_the_only_way_round_access(siri):
     m, via = siri.m, {"X-Forwarded-For": "203.0.113.9"}
     m.cfg.cloudflare_access.team_domain, m.cfg.cloudflare_access.aud = "team.cloudflareaccess.com", "aud"
-    assert siri.say("Hi.", ask="hello", headers=via).text == "Hi."
+    assert siri.say("Hi.", say="hello", headers=via).text == "Hi."
     key = siri.address.rsplit("/", 1)[1]
     for path in ("/api/siri/wrong", f"/api/in/{key}", f"/api/siri/{key}/../../items", f"/api/siri/{key}/x", "/api/items", "/"):
-        assert siri.c.post(path, json={"ask": "x"}, headers=via).status_code == 403
+        assert siri.c.post(path, json={"say": "x"}, headers=via).status_code == 403
     assert siri.c.post(f"/api/in/{key}", json={"title": "x"}).status_code == 404  # no use as an inbox address
     old = siri.address
     siri.address = siri.c.post(f"/api/connectors/{siri.id}/address", headers=H).json()["address"]
-    assert siri.c.post(old, json={"ask": "x"}).status_code == 404 and siri.say("Hi.", ask="hello").status_code == 200
+    assert siri.c.post(old, json={"say": "x"}).status_code == 404 and siri.say("Hi.", say="hello").status_code == 200
     siri.c.put(f"/api/connectors/{siri.id}", json={"enabled": False}, headers=H)
-    assert siri.say("Hi.", ask="hello").status_code == 404
-    assert siri.c.post(siri.address, json={"ask": "x"}, headers=via).status_code == 403
+    assert siri.say("Hi.", say="hello").status_code == 404
+    assert siri.c.post(siri.address, json={"say": "x"}, headers=via).status_code == 403
 
 
 def test_same_event_on_two_calendars_is_not_a_clash():
