@@ -7,19 +7,22 @@ untrusted data: only known fields are read, and every string is length-capped.
 """
 from __future__ import annotations
 
+import html
 import re
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .base import Item, parse_when
 
 MAIL_SOURCE = "outlook_mail"
 CAL_SOURCE = "outlook_calendar"
 TEAMS_SOURCE = "teams"
-KEEP_MESSAGES = 6  # per chat
+KEEP_MESSAGES = 6  # shown per chat
+KEEP_SEEN = 120  # message ids remembered per chat, more than one relay can carry
 
 
 def _s(v: Any, n: int) -> str:
@@ -75,6 +78,12 @@ class RelayMessage(BaseModel):
     createdDateTime: str
     sender: RelayPerson | None = Field(default=None, alias="from")
     webUrl: str | None = None
+
+    @field_validator("sender", mode="before")
+    @classmethod
+    def _name_only(cls, v: Any) -> Any:
+        """Reading a chat directly gives just the sender's name; search gives name and email."""
+        return {"displayName": v} if isinstance(v, str) else v
 
 
 class RelayChat(BaseModel):
@@ -174,11 +183,25 @@ def event_items(events: list[RelayEvent], tz: ZoneInfo) -> list[Item]:
 
 def _conversation(m: RelayMessage) -> tuple[str, str]:
     """(stable id, kind) of the chat or channel a message belongs to."""
-    if m.chatId:
-        if m.chatId.endswith("@unq.gbl.spaces"):
-            return m.chatId, "oneOnOne"
-        return m.chatId, "meeting" if m.chatId.startswith("19:meeting_") else "group"
-    return m.uri.rsplit("/messages/", 1)[0], "channel"
+    place = m.uri.rsplit("/messages/", 1)[0]
+    cid = m.chatId or (unquote(place.split("/chats/", 1)[1]) if "/chats/" in place else "")
+    if not cid:
+        return place, "channel"
+    if cid.endswith("@unq.gbl.spaces"):
+        return cid, "oneOnOne"
+    return cid, "meeting" if cid.startswith("19:meeting_") else "group"
+
+
+def _sent(m: RelayMessage, tz: ZoneInfo) -> str:
+    """A Teams message id is its exact send time in ms; the search index's own time can be seconds off."""
+    if len(m.id) == 13 and m.id.isdigit():
+        return datetime.fromtimestamp(int(m.id) / 1000, timezone.utc).isoformat(timespec="milliseconds")
+    return parse_when(m.createdDateTime, tz).isoformat(timespec="milliseconds")
+
+
+def _plain(text: str | None) -> str:
+    """Message text without markup. A long message can be cut off in the middle of a tag."""
+    return " ".join(html.unescape(re.sub(r"</?[a-zA-Z][^>]*(?:>|$)", " ", text or "")).split())
 
 
 def teams_items(body: RelayBody, tz: ZoneInfo, stored: dict[str, dict]) -> tuple[list[Item], list[str]]:
@@ -190,38 +213,42 @@ def teams_items(body: RelayBody, tz: ZoneInfo, stored: dict[str, dict]) -> tuple
     me = body.me or RelayOwner()
     mine = {e.strip().lower() for e in me.emails if e.strip()}
     names = [n.strip() for n in me.names if n.strip()]
+    full_names = {n.lower() for n in names if " " in n}
     chats = {c.id: c for c in body.chats}
     convs: dict[str, list[tuple[str, RelayMessage]]] = {}
-    for m in body.messages:
+    for m in {m.id: m for m in body.messages}.values():
         cid, _ = _conversation(m)
         if not cid or cid.startswith("48:"):  # 48:notes is the chat with yourself
             continue
-        convs.setdefault(cid, []).append((parse_when(m.createdDateTime, tz).isoformat(), m))
+        convs.setdefault(cid, []).append((_sent(m, tz), m))
 
     items, answered = [], []
     for cid, msgs in convs.items():
         msgs.sort(key=lambda x: (x[0], x[1].id))
         kind = (chats[cid].chatType if cid in chats else None) or _conversation(msgs[0][1])[1]
         topic = _s(chats[cid].topic, 120) if cid in chats else ""
-        is_me = lambda m: bool(m.sender and _s(m.sender.email, 200).lower() in mine)
+        is_me = lambda m: bool(m.sender and (_s(m.sender.email, 200).lower() in mine
+                                             or _s(m.sender.displayName, 200).lower() in full_names))
         my_last = max((at for at, m in msgs if is_me(m)), default="")
         if kind == "channel":  # posting in a channel isn't answering everyone in it
             my_last = ""
         old = stored.get(cid)
-        seen = old["ts"] if old else ""
+        # Search can miss a message and find it an hour later, so go by id, not by time.
+        seen = old["meta"].get("seen", []) if old else []
         fresh = [
             {"at": at, "who": _s(m.sender and (m.sender.displayName or m.sender.email), 80) or "Someone",
              "email": _s(m.sender and m.sender.email, 200), "url": _link(m.webUrl),
-             "text": " ".join(_s(m.summary, 500).split()) or "(a file, picture or reaction)"}
-            for at, m in msgs if not is_me(m) and at > my_last and at > seen
+             "text": _plain(m.summary)[:500] or "(a file, picture or reaction)"}
+            for at, m in msgs if not is_me(m) and at > my_last and m.id not in seen
         ]
-        if old and my_last > seen:
+        replied = bool(old) and my_last > old["ts"]
+        if replied:
             answered.append(cid)
         if not fresh:
             continue
         # Add to what's still waiting; after you reply or clear it, only newer messages count.
-        waiting = old["meta"].get("messages", []) if old and old["status"] == "new" and my_last <= seen else []
-        keep = (waiting + fresh)[-KEEP_MESSAGES:]
+        waiting = old["meta"].get("messages", []) if old and old["status"] == "new" and not replied else []
+        keep = sorted(waiting + fresh, key=lambda m: m["at"])[-KEEP_MESSAGES:]
         last = keep[-1]
         people = list(dict.fromkeys(m["who"] for m in keep))
         text = "\n".join(m["text"] if kind == "oneOnOne" else f"{m['who']}: {m['text']}" for m in keep)
@@ -231,6 +258,7 @@ def teams_items(body: RelayBody, tz: ZoneInfo, stored: dict[str, dict]) -> tuple
             title=last["who"] if kind == "oneOnOne" else topic or ", ".join(people[:3]),
             body=text[-1500:], url=last["url"], ts=last["at"],
             meta={"from": f"{last['who']} <{last['email']}>" if last["email"] else last["who"],
-                  "chat": kind, "mentioned": mentioned, "messages": keep},
+                  "chat": kind, "mentioned": mentioned, "messages": keep,
+                  "seen": (seen + [m.id for _, m in msgs if m.id not in seen])[-KEEP_SEEN:]},
         ))
     return items, answered

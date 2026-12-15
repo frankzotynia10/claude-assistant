@@ -134,5 +134,31 @@ def test_mentions_only_and_claude_down(tmp_path):
     assert {i["meta"]["chat"]: i["priority"] for i in db2.q("SELECT * FROM items")}["group"] == "low"
 
 
+def test_late_found_message_is_added(tmp_path):
+    db = DB(tmp_path / "t.db")
+    relay(db, msg(5, "any update?"))
+    assert relay(db, msg(3, "can you send the plan?"), msg(5, "any update?")) == 1  # search missed it before
+    assert only(db)["body"] == "can you send the plan?\nany update?"
+    assert relay(db, msg(3, "can you send the plan?"), msg(5, "any update?")) == 0
+
+
+def test_chat_read_directly(tmp_path):
+    """Records read from a chat have a bare name, HTML text and no chatId; times come from the id."""
+    db = DB(tmp_path / "t.db")
+
+    def direct(ms, who, text, when):
+        return {"id": str(ms), "uri": f"teams:///chats/19%3Aabc%40thread.v2/messages/{ms}", "from": who,
+                "summary": text, "createdDateTime": when}
+    t = 1797260400000  # the index can be seconds late, which must not put a question after its answer
+    asked = direct(t, "Sam Lee", "<p>is A &amp; B < 5 ready?</p><p>the <span sty", "2026-12-14T15:00:09Z")
+    reply = direct(t + 4000, "Alex Doe", "<p>yes</p>", "2026-12-14T15:00:04Z")
+    me = {"emails": ["alex@example.com"], "names": ["Alex", "Alex Doe"]}
+    got = lambda *m: teams_items(RelayBody(messages=list(m), me=me), UTC, {})[0]
+    assert got(asked, reply) == []
+    it = got(asked)[0]
+    assert (it.external_id, it.body, it.meta["chat"]) == (GROUP, "Sam Lee: is A & B < 5 ready? the", "group")
+    assert got({**asked, "uri": "teams:///chats/48%3Anotes/messages/1"}) == []
+
+
 def test_failed_teams_read_changes_nothing():
     assert RelayBody(emails=[]).me is None  # ingest skips Teams entirely
