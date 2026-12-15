@@ -23,6 +23,7 @@ from .llm import LimitReached, LLMError
 from .sources.relay import RelayBody
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines carry URLs with secrets (Discord webhook)
 log = logging.getLogger("assistant")
 
 WEB = Path(__file__).parent / "web"
