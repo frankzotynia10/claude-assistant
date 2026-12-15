@@ -134,20 +134,3 @@ def test_people_are_never_muted(db, cfg):
     for n in range(4):
         memory.mark_not_important(db, mail(db, n, "Dana <dana@work.com>"))
     assert memory.muted(db) == set()
-
-
-def test_memory_api(tmp_path, monkeypatch):
-    from fastapi.testclient import TestClient
-    from app import main
-    monkeypatch.setenv("API_TOKEN", "t")
-    monkeypatch.setattr(main, "db", DB(tmp_path / "api.db"))
-    c, h = TestClient(main.app), {"Authorization": "Bearer t"}
-    assert c.get("/api/memory").status_code == 401
-    memory.add_fact(main.db, "Off on Fridays")
-    it = mail(main.db, 1)
-    assert c.post(f"/api/items/{it['id']}/not-important", headers=h).status_code == 200
-    m = c.get("/api/memory", headers=h).json()
-    assert m["facts"][0]["text"] == "Off on Fridays" and m["feedback"][0]["subject"] == "Deal 1"
-    assert c.delete(f"/api/memory/facts/{m['facts'][0]['id']}", headers=h).status_code == 200
-    assert c.delete("/api/memory/items/1", headers=h).status_code == 422
-    assert c.get("/api/memory", headers=h).json()["facts"] == []

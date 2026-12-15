@@ -118,3 +118,21 @@ def test_merge_refusal_is_explained(client, monkeypatch):
     assert r.status_code == 409 and "still running" in r.json()["detail"]
     assert db.get_item(iid)["status"] == "new"
     assert client.post("/api/items/99999/merge", headers=H).status_code == 404
+
+
+def test_memory_api(client):
+    from app import memory
+    from app.main import db
+    from app.sources.base import Item
+    c, h = client, H
+    assert c.get("/api/memory").status_code == 401
+    memory.add_fact(db, "Off on Fridays")
+    now = "2026-12-15T14:00:00+00:00"
+    db.upsert_items([Item("gmail", "m1", "email", "Deal", "", "", now, {"from": "noreply@shop.com"})], now)
+    item = db.q("SELECT id FROM items WHERE external_id='m1'")[0]
+    assert c.post(f"/api/items/{item['id']}/not-important", headers=h).status_code == 200
+    m = c.get("/api/memory", headers=h).json()
+    assert m["facts"][0]["text"] == "Off on Fridays" and m["feedback"][0]["subject"] == "Deal"
+    assert c.delete(f"/api/memory/facts/{m['facts'][0]['id']}", headers=h).status_code == 200
+    assert c.delete("/api/memory/items/1", headers=h).status_code == 422
+    assert c.get("/api/memory", headers=h).json()["facts"] == []
