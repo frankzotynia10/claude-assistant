@@ -80,6 +80,18 @@ class SourcesConfig(BaseModel):
     asana: AsanaConfig = Field(default_factory=AsanaConfig)
 
 
+class WowConfig(BaseModel):
+    """Twice-daily WoW: Forever auction house report (prices from Umbral Market)."""
+    enabled: bool = False
+    region: str = "us"
+    realm_set: str = "B"  # A PvP, B PvE, D Roleplay, E Roleplay PvP
+    faction: str = "alliance"
+    professions: list[str] = Field(default_factory=lambda: ["alchemy"])
+    report_times: list[str] = Field(default_factory=lambda: ["06:00", "20:00"])
+    min_buy_copper: int = 10000  # ignore buy ideas under 1 gold a unit
+    max_hold_gold: int = 300  # suggest holding no more than this much gold in any one item
+
+
 class AccessConfig(BaseModel):
     """Cloudflare Access in front of the public address. When both are set, any request that
     arrives through a reverse proxy must carry a valid Access token, so going around Cloudflare
@@ -100,6 +112,7 @@ class Config(BaseModel):
     rules: RulesConfig = Field(default_factory=RulesConfig)
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     cloudflare_access: AccessConfig = Field(default_factory=AccessConfig)
+    wow: WowConfig = Field(default_factory=WowConfig)
 
 
 def load_config(path: str | Path | None = None) -> Config:

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import access, notify, push
+from . import access, notify, push, wow
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
@@ -44,6 +44,12 @@ async def lifespan(_: FastAPI):
         hh, mm = (int(x) for x in cfg.brief_time.split(":"))
         sched.add_job(assistant.make_brief, CronTrigger(hour=hh, minute=mm, timezone=cfg.timezone),
                       id="brief", max_instances=1, coalesce=True)
+        if cfg.wow.enabled:
+            for t in cfg.wow.report_times:
+                h, mi = (int(x) for x in t.split(":"))
+                sched.add_job(wow.run_report, CronTrigger(hour=h, minute=mi, timezone=cfg.timezone),
+                              args=[cfg, db], id=f"wow-{t}", max_instances=1, coalesce=True,
+                              misfire_grace_time=1800)
         sched.start()
         log.info("polling every %s min; brief at %s %s", cfg.poll_minutes, cfg.brief_time, cfg.timezone)
     yield
@@ -202,6 +208,18 @@ def add_report(body: ReportBody):
 @app.get("/api/reports", dependencies=[Depends(auth)])
 def list_reports(limit: int = 20):
     return db.reports(max(1, min(limit, 100)))
+
+
+@app.post("/api/wow/report", dependencies=[Depends(auth)])
+def wow_report():
+    """Write an auction house report now (it also runs on its own at report_times)."""
+    if not cfg.wow.enabled:
+        raise HTTPException(400, "The WoW report is off (wow.enabled in config.yaml).")
+    try:
+        return wow.run_report(cfg, db)
+    except Exception as e:  # the price site is down or changed shape
+        log.warning("AH report failed: %s", e)
+        raise HTTPException(502, f"Could not build the report: {e}")
 
 
 @app.get("/api/push/key", dependencies=[Depends(auth)])
