@@ -11,6 +11,7 @@ iPhone as a home-screen app.
   <img src="docs/inbox.jpg" width="250" alt="Inbox: items grouped by what needs you">
   <img src="docs/ask.jpg" width="250" alt="Ask: questions and reminders in a chat">
   <img src="docs/memory.jpg" width="250" alt="Memory: saved facts, reminders and mail marked not important">
+  <img src="docs/connectors.jpg" width="250" alt="Connectors: switches for each source, and adding new ones">
 </p>
 <p align="center"><sub>Sample data</sub></p>
 
@@ -42,6 +43,24 @@ from then on. Automated senders marked twice are skipped automatically. People n
 **Pull requests** can be merged from the app. It re-checks first and refuses
 drafts, conflicts, and checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to
 explain why and propose a patch.
+
+### Connectors
+
+**Status → Connectors** shows where your items come from and whether each one is working. You can:
+
+- Switch a connector on or off. Switching it off hides its items until you switch it back on.
+- Change its settings, such as which repositories or calendars to read.
+- Paste or replace a GitHub or Asana token.
+- Add your own, with no code:
+
+| Type | What it's for |
+|---|---|
+| **Calendar link** | Any calendar with an iCal (`.ics`) link, such as a school, a team or a shared family calendar. Its events count when looking for clashes, unless you turn that off. |
+| **News feed** | An RSS or Atom link. Shows entries from the last 3 days, up to 10, and only those with your keywords if you set any. |
+| **Private address** | A secret web address that Home Assistant, n8n or a script can [send items to](#private-addresses). |
+
+Changes to a connector that's on are tested first and only saved if they work. No restart is needed.
+Services that need their own sign-in, like Slack, still need a new file in `app/sources/`.
 
 ### Ask and Memory
 
@@ -97,7 +116,9 @@ calls and tokens used.
 - **Merging is always your tap,** with a confirmation first.
 - **Your data stays on your server,** in one SQLite file. Claude is sent the text it needs to sort
   mail, answer a question or suggest a fix.
-- **Every API call needs your token.** The app can also require
+- **Saved tokens and private links stay on the server.** The Connectors page can replace them but never
+  shows them again.
+- **Every API call needs your token,** except a private address you made, which can only add items. The app can also require
   [Cloudflare Access](#7-phone-app-and-push-notifications) for anything arriving from the internet.
 
 ## Setup
@@ -160,13 +181,14 @@ aren't read.
 ### 5. GitHub
 
 Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with read access to
-Pull requests, Commit statuses, Actions, Contents and Metadata, and save it as `GITHUB_TOKEN`. To use
-the Merge button, give it write access to Pull requests and Contents.
+Pull requests, Commit statuses, Actions, Contents and Metadata. Paste it under **Status → Connectors →
+GitHub**, or save it as `GITHUB_TOKEN`. To use the Merge button, give it write access to Pull requests and Contents.
 
 ### 6. Asana and Discord (optional)
 
-- **Asana:** My Settings → Apps → Developer apps → personal access token. Save it as `ASANA_TOKEN` and
-  set `sources.asana.enabled: true`.
+- **Asana:** My Settings → Apps → Developer apps → personal access token. Paste it under
+  **Status → Connectors → Asana** and switch it on, or save it as `ASANA_TOKEN` and set
+  `sources.asana.enabled: true`.
 - **Discord:** channel settings → Integrations → Webhooks → New Webhook. Save the URL as
   `DISCORD_WEBHOOK_URL` and set `wow.enabled: true`.
 
@@ -190,6 +212,9 @@ proxied requests that skipped Cloudflare.
 Settings live in `/data/config.yaml`. [`config.example.yaml`](config.example.yaml) lists the ones
 you're likely to change, with comments. Restart the container after editing it.
 
+Changes made on the Connectors page are kept in `/data/connectors.json` and win over `config.yaml` and
+`.env`. That file holds tokens and private links, so back it up with care and don't share it.
+
 | Setting | What it does |
 |---|---|
 | `about_me` | A sentence or two that helps Claude judge your mail |
@@ -200,6 +225,7 @@ you're likely to change, with comments. Restart the container after editing it.
 | `sources.gmail.actionable_only` | Hide mail that's only "maybe useful later" |
 | `sources.outlook_calendar.only_if` | Show only meetings matching a title, your name, or that you organize |
 | `sources.teams.group_chats` | `relevant` lets Claude pick what needs you in group chats, `mentions` shows only messages that name you |
+| `sources.*.relay` | Set to `false` to ignore relayed Outlook mail, Outlook calendar or Teams data |
 | `brief_enabled` | Turn on a morning brief by push |
 
 Secrets go in `.env`, never in the config file. See [`.env.example`](.env.example). After changing
@@ -207,7 +233,7 @@ Secrets go in `.env`, never in the config file. See [`.env.example`](.env.exampl
 
 ## API
 
-Every `/api` request except `/api/health` needs `Authorization: Bearer <API_TOKEN>`.
+Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization: Bearer <API_TOKEN>`.
 
 | Method | Path | What it does |
 |---|---|---|
@@ -224,10 +250,30 @@ Every `/api` request except `/api/health` needs `Authorization: Bearer <API_TOKE
 | POST | `/api/relay/outlook` | Deliver Outlook mail, events and Teams messages from elsewhere |
 | POST | `/api/wow/report` | Run the auction house report now |
 | GET, POST | `/api/brief/latest`, `/api/brief/run` | Read or write the brief |
+| GET, POST | `/api/connectors` | List connectors, or add one: `{"type", "name", "link", "settings"}` |
+| PUT, DELETE | `/api/connectors/{id}` | Change one (`enabled`, `name`, `settings`, `link`, `token`), or remove one you added |
+| POST | `/api/connectors/{id}/test` | Try it, with unsaved changes if given |
+| POST | `/api/connectors/{id}/address` | Replace a private address |
+| POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
 | POST | `/api/poll` | Check all sources now |
 | GET | `/api/status` | Source health and Claude usage |
 
 `/api/push/*` is used by the web app to manage notifications.
+
+### Private addresses
+
+Add a **Private address** on the Connectors page, then have any tool send it an item:
+
+```sh
+curl -X POST http://<server>:8787/api/in/<key> -H "Content-Type: application/json" \
+  -d '{"title": "Washer done", "message": "Cycle finished", "priority": "normal", "id": "washer"}'
+```
+
+Only `title` is required. You can also send `url`, which adds an Open button. `priority` is `high`
+(also sends a push), `normal` or `low`. Sending the same `id` again updates that item.
+
+The address is shown once, so copy it then. If your public address is behind Cloudflare Access, tools
+have to use the server's home network address, because Access blocks anything that can't sign in.
 
 ## Development
 
@@ -242,6 +288,7 @@ $env:DATA_DIR="data"; $env:API_TOKEN="dev"; .venv\Scripts\uvicorn app.main:app -
 | `app/main.py` | API and schedule |
 | `app/assistant.py` | Ties sources, sorting, alerts and Claude together |
 | `app/sources/` | One file per service. Add a new source here |
+| `app/connectors.py`, `app/settings.py` | The Connectors page and what it saves |
 | `app/triage.py` | The rules, and the prompt for mail they can't settle |
 | `app/memory.py` | Facts, reminders, and learning from "Not important" |
 | `app/llm.py` | Runs Claude, enforces the daily cap and records usage |

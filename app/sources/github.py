@@ -1,11 +1,11 @@
 """Open pull requests that involve you, with their CI state; and the material for fix suggestions."""
 from __future__ import annotations
 
-import os
 import re
 
 import httpx
 
+from ..settings import secret
 from .base import FetchContext, FetchResult, Item, SourceNotConfigured
 
 API = "https://api.github.com"
@@ -15,9 +15,9 @@ LOG_TIMESTAMP = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ", re.M)
 
 
 def _client() -> httpx.Client:
-    token = os.environ.get("GITHUB_TOKEN")
+    token = secret("GITHUB_TOKEN")
     if not token:
-        raise SourceNotConfigured("GITHUB_TOKEN is not set.")
+        raise SourceNotConfigured("No GitHub token yet. Add one on the Connectors page.")
     return httpx.Client(
         base_url=API, timeout=30,
         headers={

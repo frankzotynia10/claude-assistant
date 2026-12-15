@@ -185,6 +185,30 @@
                 background: var(--surface-2); color: var(--text); margin: 12px 0; outline: 0; }
   input.field:focus { border-color: var(--accent); }
 
+  /* ---- connectors ---- */
+  .con { border-top: 1px solid var(--line); }
+  .con:first-child { border-top: 0; }
+  .con .r { border-top: 0; }
+  .con .head { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; text-align: left; padding: 0; }
+  .con .k { text-transform: none; overflow-wrap: anywhere; }
+  .con .form { display: none; padding: 2px 16px 16px; }
+  .con.open .form { display: block; }
+  .chev { color: var(--faint); transition: transform .2s ease; flex: none; width: 18px; height: 18px; }
+  .con.open .chev { transform: rotate(90deg); }
+  .f { margin: 14px 0; }
+  .f label { display: block; font-size: 14px; font-weight: 550; }
+  .f .hint { color: var(--muted); font-size: 13.5px; margin-top: 4px; }
+  .f .hint a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
+  .f .field { margin: 6px 0 0; }
+  .f.flip { display: flex; align-items: center; gap: 12px; }
+  .f.flip .grow { flex: 1; min-width: 0; }
+  textarea.field, select.field { width: 100%; font: inherit; padding: 13px 16px; border-radius: var(--r-md); border: 1px solid var(--line);
+                                 background: var(--surface-2); color: var(--text); outline: 0; resize: vertical; -webkit-appearance: none; appearance: none; }
+  textarea.field:focus, select.field:focus { border-color: var(--accent); }
+  .say { font-size: 14px; margin-top: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  .say.good { color: var(--ok); } .say.bad { color: var(--high); }
+  .btn.danger { color: var(--high); }
+
   /* ---- bottom nav ---- */
   nav { position: fixed; left: 0; right: 0; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 6; display: flex; justify-content: center; pointer-events: none; }
   nav .bar { pointer-events: auto; display: flex; gap: 4px; padding: 6px; border-radius: 30px; background: rgba(27,26,24,.88);
@@ -228,7 +252,7 @@
 const $view = document.getElementById("view"), $titles = document.getElementById("titles"), $sub = document.getElementById("sub");
 const $orb = document.getElementById("orb"), $composer = document.getElementById("composer");
 let tab = "inbox", showLow = false;
-let askView = "ask";
+let askView = "ask", statusView = "status";
 const chat = JSON.parse(localStorage.getItem("chat") || "[]");
 
 function el(tag, props = {}, ...kids) {
@@ -248,6 +272,7 @@ const ICON = {
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9a6 6 0 1 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>',
   spark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>',
   plug: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7V3M15 7V3M7 7h10v4a5 5 0 0 1-10 0V7zM12 16v5"/></svg>',
+  chev: '<svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg>',
   key: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>',
 };
 
@@ -340,7 +365,7 @@ function prStrip(prs) {
 }
 
 // ---- inbox ----
-const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana", fat: "FAT", reminder: "Reminder", message: "Teams" };
+const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana", fat: "FAT", reminder: "Reminder", message: "Teams", news: "News", note: "Note" };
 const CHAT = { oneOnOne: "Direct message", meeting: "Meeting chat", channel: "Channel" };
 const LEVEL = { high: "Needs you", normal: "Worth a look", low: "Low priority" };
 
@@ -355,7 +380,7 @@ function itemRow(it) {
   };
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
-  const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : it.kind === "message" ? `${CHAT[it.meta.chat] || "Group chat"} · ${when(it.ts)}` : (it.meta && it.meta.repo) || "";
+  const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : it.kind === "message" ? `${CHAT[it.meta.chat] || "Group chat"} · ${when(it.ts)}` : it.kind === "news" || it.kind === "note" ? when(it.ts) : (it.meta && it.meta.repo) || "";
   // On a phone, Outlook items open the Outlook app (its inbox or calendar: Microsoft has no link
   // to one message). A computer may not have the app, so there it's the exact item on the web.
   const app = !isPhone ? null : it.source === "outlook_mail" ? "ms-outlook://emails" : it.source === "outlook_calendar" ? "ms-outlook://events" : null;
@@ -376,10 +401,11 @@ function itemRow(it) {
   }
   const body = el("div", { class: "body", on: { click: () => row.classList.toggle("open") } },
     el("div", { class: "t" }, it.title),
-    el("div", { class: "meta" }, el("span", { class: `lvl ${it.priority}` }, KIND[it.kind] || it.kind), meta ? " · " + meta : ""),
+    el("div", { class: "meta" }, el("span", { class: `lvl ${it.priority}` }, (["news", "note"].includes(it.kind) && it.meta.label) || KIND[it.kind] || it.kind), meta ? " · " + meta : ""),
     it.reason && it.reason !== KIND[it.kind] ? el("div", { class: "reason" }, it.reason) : null);
   const said = it.kind === "message" ? el("div", { class: "said" }, (it.meta.messages || []).map(m =>
-    el("p", {}, it.meta.chat === "oneOnOne" ? null : el("b", {}, m.who + " "), m.text))) : null;
+    el("p", {}, it.meta.chat === "oneOnOne" ? null : el("b", {}, m.who + " "), m.text)))
+    : (it.kind === "news" || it.kind === "note") && it.body ? el("div", { class: "said" }, el("p", {}, it.body)) : null;
   row.append(box, body, el("div", { class: "more" }, said, btns, out));
   swipeLeft(row, () => setStatus("dismissed"));
   row.dataset.priority = it.priority;
@@ -604,7 +630,12 @@ const scrollDown = () => requestAnimationFrame(() => window.scrollTo({ top: docu
 
 // ---- status ----
 async function renderStatus() {
-  setTitles("Status");
+  const t1 = el("button", { class: "tab2" + (statusView === "status" ? " on" : "") }, "Status");
+  const t2 = el("button", { class: "tab2" + (statusView === "connectors" ? " on" : "") }, "Connectors");
+  const go = (v) => { statusView = v; window.scrollTo(0, 0); render(); };
+  t1.onclick = () => go("status"); t2.onclick = () => go("connectors");
+  $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
+  if (statusView === "connectors") return renderConnectors();
   const s = await api("/api/status");
   $sub.textContent = `Checks every ${s.poll_minutes} min`;
   const pct = Math.min(100, Math.round(100 * s.llm_calls_today / Math.max(1, s.llm_daily_limit)));
@@ -619,17 +650,168 @@ async function renderStatus() {
         el("div", { class: "stat" }, el("div", { class: "n" }, tot.calls), el("div", { class: "l" }, "calls, 7 days")),
         el("div", { class: "stat" }, el("div", { class: "n" }, k(tot.inp)), el("div", { class: "l" }, "tokens in")),
         el("div", { class: "stat" }, el("div", { class: "n" }, k(tot.out)), el("div", { class: "l" }, "tokens out")))),
-    el("div", { class: "section" }, "Sources", el("b", {}, s.sources.length || "")),
-    s.sources.length ? el("div", { class: "rows" }, s.sources.map(r => el("div", { class: "r" },
-        el("span", { class: "dot " + r.state }),
-        el("div", { class: "grow" }, el("div", { class: "k" }, r.source.replace(/_/g, " ")), el("div", { class: "v" }, r.detail || r.state)))))
-      : el("div", { class: "card note" }, "Not checked yet."),
+    s.connector_problems ? el("button", { class: "card", style: "width:100%;text-align:left", on: { click: () => go("connectors") } },
+      el("div", { class: "h" }, el("span", { class: "dot error" }), s.connector_problems === 1 ? "1 connector needs attention" : `${s.connector_problems} connectors need attention`)) : null,
     s.llm_usage_7d.length ? el("div", { class: "section" }, "Usage by purpose") : null,
     s.llm_usage_7d.length ? el("div", { class: "rows" }, s.llm_usage_7d.map(r => el("div", { class: "r" },
         el("div", { class: "grow" }, el("div", { class: "k" }, r.purpose), el("div", { class: "v" }, r.model)),
         el("span", { class: "num" }, `${r.ok}/${r.calls} · ${k(r.input_tokens)}/${k(r.output_tokens)}`)))) : null,
     await notificationsCard(s.push_devices),
     el("div", { class: "btns", style: "margin-top:8px" }, el("button", { class: "btn", on: { click: () => { localStorage.removeItem("apiToken"); location.reload(); } } }, "Change token")));
+}
+
+// ---- connectors ----
+function toggleSwitch(label, on) {
+  const sw = el("button", { class: "switch", role: "switch", "aria-label": label }, el("span"));
+  const set = (v) => { sw.classList.toggle("on", v); sw.setAttribute("aria-checked", v ? "true" : "false"); };
+  set(on);
+  return { sw, set, get: () => sw.classList.contains("on") };
+}
+let fieldId = 0;
+// One setting as { node, get, was }: `get` reads what's on screen now.
+function fieldInput(f) {
+  const id = "f" + (++fieldId), hint = f.hint ? el("div", { class: "hint" }, f.hint) : null;
+  if (f.kind === "bool") {
+    const t = toggleSwitch(f.label, !!f.value);
+    t.sw.onclick = () => t.set(!t.get());
+    return { key: f.key, was: !!f.value, get: t.get, node: el("div", { class: "f flip" },
+      el("div", { class: "grow" }, el("label", {}, f.label), hint), t.sw) };
+  }
+  const input = f.kind === "choice" ? el("select", { class: "field", id }, f.options.map(([v, t]) => el("option", { value: v, selected: v === f.value }, t)))
+    : f.kind === "list" ? el("textarea", { class: "field", id, rows: Math.min(6, Math.max(2, f.value.length)), value: f.value.join("\n"), autocapitalize: "off", spellcheck: false })
+    : el("input", { class: "field", id, value: f.value, type: f.secret ? "password" : "text", placeholder: f.placeholder || "", autocomplete: "off", autocapitalize: "off", spellcheck: false });
+  const get = () => f.kind === "list" ? input.value.split("\n").map(x => x.trim()).filter(Boolean) : input.value.trim();
+  return { key: f.key, was: f.value, get, node: el("div", { class: "f" }, el("label", { htmlFor: id }, f.label), input, f.more || hint) };
+}
+const changed = (inputs) => Object.fromEntries(inputs.filter(i => JSON.stringify(i.get()) !== JSON.stringify(i.was)).map(i => [i.key, i.get()]));
+
+let openCon = null, freshAddress = null;  // which connector is expanded; a new private address, shown once
+function connectorRow(c, behindAccess) {
+  const box = el("div", { class: "con" + (openCon === c.id ? " open" : "") });
+  const say = el("div", { class: "say" });
+  const tell = (text, cls = "") => { say.textContent = text; say.className = "say " + cls; };
+  const path = `/api/connectors/${encodeURIComponent(c.id)}`;
+  const send = (method, p, body) => api(p, { method, body: JSON.stringify(body || {}) });
+
+  const power = toggleSwitch(c.name, c.enabled);
+  power.sw.onclick = async () => {
+    const want = !power.get();
+    power.set(want); power.sw.disabled = true; busy(true); tell(want ? "Checking that it works…" : "");
+    try { await send("PUT", path, { enabled: want }); await render(); }
+    catch (e) { power.set(!want); box.classList.add("open"); openCon = c.id; tell(e.message, "bad"); }
+    power.sw.disabled = false; busy(false);
+  };
+
+  const inputs = [];
+  if (!c.builtin) inputs.push(fieldInput({ key: "name", label: "Name", kind: "text", value: c.name }));
+  inputs.push(...c.fields.map(fieldInput));
+  if (c.token) inputs.push(fieldInput({ key: "token", label: c.token.label, kind: "text", value: "", secret: true,
+    placeholder: c.token.saved ? "Saved. Paste a new one to replace it" : "Paste your token",
+    more: el("div", { class: "hint" }, c.token.saved === "server" ? "Using the one from the server's .env file. " : "",
+      el("a", { href: c.token.url, target: "_blank", rel: "noopener" }, "Where to get one")) }));
+  if (c.link) inputs.push(fieldInput({ key: "link", label: c.link.label, kind: "text", value: "", secret: true,
+    placeholder: "Paste a new one to replace it", hint: `Saved, on ${c.link.host}.` }));
+  const patch = () => {
+    const { name, token, link, ...settings } = changed(inputs);
+    return { name, token, link, settings };
+  };
+  const run = (btn, text, fn) => async () => {
+    const label = btn.textContent; btn.disabled = true; btn.textContent = text; busy(true); tell("");
+    try { await fn(); } catch (e) { tell(e.message, "bad"); }
+    btn.disabled = false; btn.textContent = label; busy(false);
+  };
+  const btns = el("div", { class: "btns", style: "margin-top:16px" });
+  const button = (label, cls, text, fn) => { const b = el("button", { class: "btn " + cls }, label); b.onclick = run(b, text, fn); btns.append(b); };
+  if (inputs.length) button("Save", "accent", "Saving…", async () => {
+    const p = patch();
+    if (p.name === undefined && !p.token && !p.link && !Object.keys(p.settings).length) return tell("Nothing has changed.");
+    const r = await send("PUT", path, p); await render();
+    const now = document.querySelector(".con.open .say"); if (now) { now.textContent = "Saved. " + r.note; now.className = "say good"; }
+  });
+  if (c.can_test) button("Test", "", "Testing…", async () => tell((await send("POST", path + "/test", patch())).note, "good"));
+  if (c.token && c.token.saved === "page") button("Forget token", "", "Forgetting…", async () => {
+    if (!confirm(`Forget the saved ${c.token.label}?`)) return;
+    await send("PUT", path, { forget_token: true }); await render();
+  });
+  if (c.type === "inbox") button("New address", "", "Working…", async () => {
+    if (!confirm("Make a new address? The current one stops working.")) return;
+    freshAddress = { id: c.id, path: (await send("POST", path + "/address")).address }; await render();
+  });
+  if (!c.builtin) button("Remove", "danger", "Removing…", async () => {
+    if (!confirm(`Remove “${c.name}” and its items?`)) return;
+    await api(path, { method: "DELETE" }); openCon = null; await render();
+  });
+
+  const detail = c.state === "off" ? "Off" : c.state ? [c.detail, (c.relayed || c.type === "inbox") && c.detail !== "Nothing received yet" ? when(c.ts) : ""].filter(Boolean).join(" · ") : "Nothing received yet";
+  const head = el("button", { class: "head" }, el("span", { class: "dot " + (c.state === "off" ? "" : c.state) }),
+    el("div", { class: "grow" }, el("div", { class: "k" }, c.name), el("div", { class: "v" }, detail)), svg(ICON.chev));
+  head.onclick = () => {
+    const open = !box.classList.contains("open");
+    document.querySelectorAll(".con.open").forEach(o => o.classList.remove("open"));
+    box.classList.toggle("open", open); openCon = open ? c.id : null;
+  };
+  box.append(el("div", { class: "r" }, head, power.sw), el("div", { class: "form" },
+    c.relayed ? el("div", { class: "note" }, "Arrives through the hourly relay, so it can be up to an hour behind.") : null,
+    freshAddress && freshAddress.id === c.id ? addressCard(freshAddress.path, behindAccess) : null,
+    inputs.map(i => i.node), btns, say));
+  return box;
+}
+
+function addressCard(path, behindAccess) {
+  // Cloudflare Access turns away tools that can't sign in, so those have to use the home network.
+  const local = behindAccess && location.protocol === "https:";
+  const full = (local ? "http://YOUR-SERVER:8787" : location.origin) + path;
+  const copy = el("button", { class: "btn primary" }, "Copy address");
+  const code = el("pre", { class: "code" }, full);
+  copy.onclick = async () => {
+    try { await navigator.clipboard.writeText(full); copy.textContent = "Copied"; }
+    catch { getSelection().selectAllChildren(code); }
+  };
+  return el("div", { class: "f" }, el("label", {}, "Address"),
+    el("div", { class: "hint" }, "Copy it now: it won't be shown again. Anyone who has it can add items."),
+    code, el("div", { class: "btns", style: "margin:10px 0" }, copy),
+    local ? el("div", { class: "hint" }, "Replace YOUR-SERVER with your server's address at home. The public address is behind Cloudflare Access, which blocks tools.") : null,
+    el("div", { class: "hint" }, "Send it a POST with JSON like this. Only the title is needed. High priority also sends a push, and reusing an id updates the same item."),
+    el("pre", { class: "code" }, '{"title": "Washer done",\n "message": "Cycle finished",\n "priority": "high",\n "id": "washer"}'));
+}
+
+function addForm(t, done) {
+  const inputs = [fieldInput({ key: "name", label: "Name", kind: "text", value: "", placeholder: "Shown on its items" })];
+  if (t.link) inputs.push(fieldInput({ key: "link", label: t.link, kind: "text", value: "", placeholder: "https://…", hint: "It's checked first, then kept on your server and not shown again." }));
+  inputs.push(...t.fields.map(fieldInput));
+  const say = el("div", { class: "say" });
+  const add = el("button", { class: "btn accent" }, "Add");
+  add.onclick = async () => {
+    const { name = "", link = "", ...settings } = changed(inputs);
+    add.disabled = true; add.textContent = t.link ? "Checking…" : "Adding…"; busy(true); say.textContent = "";
+    try {
+      const r = await api("/api/connectors", { method: "POST", body: JSON.stringify({ type: t.type, name, link, settings }) });
+      openCon = r.connector.id; freshAddress = r.address ? { id: r.connector.id, path: r.address } : null;
+      await render();
+      document.querySelector(".con.open")?.scrollIntoView({ block: "center" });
+    } catch (e) { say.textContent = e.message; say.className = "say bad"; add.disabled = false; add.textContent = "Add"; }
+    busy(false);
+  };
+  return el("div", { class: "card" }, el("div", { class: "h" }, el("span", { class: "ico" }, svg(ICON.plug)), t.name), el("div", { class: "note" }, t.about),
+    inputs.map(i => i.node), el("div", { class: "btns", style: "margin-top:16px" }, add, el("button", { class: "btn", on: { click: done } }, "Cancel")), say);
+}
+
+async function renderConnectors() {
+  $sub.textContent = "Where your items come from. Tap one to change it.";
+  const { connectors, types, behind_access } = await api("/api/connectors");
+  const list = (rows) => el("div", { class: "rows" }, rows.map(c => connectorRow(c, behind_access)));
+  const mine = connectors.filter(c => !c.builtin);
+  const adder = el("div");
+  const pick = () => adder.replaceChildren(el("div", { class: "rows" }, types.map(t => {
+    const b = el("button", { class: "r", style: "width:100%;text-align:left" }, el("div", { class: "grow" },
+      el("div", { class: "k", style: "text-transform:none" }, t.name), el("div", { class: "v" }, t.about)), svg(ICON.chev));
+    b.onclick = () => { adder.replaceChildren(addForm(t, pick)); adder.querySelector("input").focus(); };
+    return b;
+  })));
+  pick();
+  show(el("div", { class: "section" }, "Built in"), list(connectors.filter(c => c.builtin)),
+    mine.length ? [el("div", { class: "section" }, "Added by you", el("b", {}, mine.length)), list(mine)] : null,
+    el("div", { class: "section" }, "Add a connector"), adder);
 }
 
 // ---- notifications (web push) ----
@@ -702,7 +884,7 @@ async function render() {
   busy(false);
 }
 
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; window.scrollTo(0, 0); render(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; freshAddress = null; window.scrollTo(0, 0); render(); });
 // ---- pull down to refresh (iOS-style rubber band) ----
 const $ptr = document.getElementById("ptr"), $page = document.getElementById("page");
 const TICKS = 12, TRIGGER = 72, HOLD = 58;
@@ -740,7 +922,7 @@ async function refresh() {
 }
 document.addEventListener("touchstart", (e) => {
   const t = e.target;
-  pullStart = (!refreshing && window.scrollY <= 0 && e.touches.length === 1 && !t.closest("input, textarea, #composer, nav"))
+  pullStart = (!refreshing && window.scrollY <= 0 && e.touches.length === 1 && !t.closest("input, textarea, select, #composer, nav"))
     ? e.touches[0].clientY : null;
   pullDist = 0; armed = false;
 }, { passive: true });
@@ -767,6 +949,7 @@ document.addEventListener("touchcancel", endPull);
 const params = new URLSearchParams(location.search);  // set by notification taps
 const wanted = params.get("tab");
 if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
+if (wanted === "connectors") { tab = "status"; statusView = "connectors"; }
 if (params.get("report")) { tab = "brief"; openReport = Number(params.get("report")); }
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
 document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "inbox") render(); });

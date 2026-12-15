@@ -66,6 +66,11 @@ def digest(db: DB, cfg: Config, now: datetime) -> str:
         f"- [{m['priority']}] {m['title']}: {' / '.join(m['body'].splitlines())[-400:]} — {m['reason']}"
         for m in items if m["kind"] == "message"
     ][:20])
+    for title, kind in (("Sent in by the owner's other tools", "note"), ("News feeds the owner follows", "news")):
+        rows = [f"- {i['meta'].get('label', '')}: {i['title']} {i['body'][:200]}".rstrip()
+                for i in items if i["kind"] == kind]
+        if rows:
+            section(title, rows[-15:])
     return "\n".join(out)
 
 

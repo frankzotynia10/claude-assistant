@@ -30,6 +30,7 @@ rules:
   ignore_event_titles: []   # calendar events to hide, whole title: ["lunch"]
   low_priority_pr_authors: ["dependabot[bot]", "renovate[bot]"]
 
+# You can also change these in the app, under Status > Connectors. What's saved there wins.
 sources:
   gmail:
     enabled: true
@@ -50,6 +51,7 @@ sources:
     #   description_mentions: ["Alex"]   # whole words, e.g. your name
   teams:                    # arrives with relayed Outlook data, see README
     group_chats: relevant   # or mentions: only group messages that name you
+    relay: true             # false = ignore it; outlook_mail and outlook_calendar have this too
   github:
     enabled: true
     repos: []               # empty = every open PR that involves you

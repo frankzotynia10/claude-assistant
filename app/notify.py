@@ -12,7 +12,7 @@ from .db import DB
 
 log = logging.getLogger(__name__)
 ICONS = {"email": "email", "event": "calendar", "pr": "octopus", "task": "white_check_mark", "mention": "speech_balloon", "fat": "factory",
-         "reminder": "alarm_clock", "message": "speech_balloon"}
+         "reminder": "alarm_clock", "message": "speech_balloon", "news": "newspaper"}
 
 
 def _ntfy(cfg: Config, title: str, message: str, priority: int, click: str, tags: list[str] | None) -> bool:
@@ -52,7 +52,7 @@ def alert_items(cfg: Config, db: DB, items: list[dict]) -> bool:
         return True
     if len(items) <= 3:
         return all(
-            send(cfg, db, it["title"], it["reason"] or "", priority=4, click=it["url"],
+            send(cfg, db, it["title"], it["reason"] or it["body"][:180], priority=4, click=it["url"],
                  tags=[ICONS.get(it["kind"], "bell")], tag=f"item-{it['id']}")
             for it in items
         )

@@ -56,7 +56,8 @@ class GoogleCalendarConfig(BaseModel):
 
 
 class OutlookMailConfig(BaseModel):
-    enabled: bool = False
+    enabled: bool = False  # sign in to Microsoft directly
+    relay: bool = True  # accept what the cloud task sends in (POST /api/relay/outlook)
     days_back: int = 2
     max_results: int = 40
 
@@ -70,12 +71,14 @@ class EventFilter(BaseModel):
 
 class OutlookCalendarConfig(BaseModel):
     enabled: bool = False
+    relay: bool = True  # accept what the cloud task sends in (POST /api/relay/outlook)
     # Leave unset to see every Outlook meeting (also applies to the relayed calendar).
     only_if: EventFilter | None = None
 
 
 class TeamsConfig(BaseModel):
     """Teams messages arrive with the relayed Outlook data; see app/sources/relay.py."""
+    relay: bool = True  # accept what the cloud task sends in (POST /api/relay/outlook)
     # Group and meeting chats, and channels: "relevant" lets Claude decide what needs you,
     # "mentions" shows only messages that say your name. Direct messages always count.
     group_chats: Literal["relevant", "mentions"] = "relevant"
@@ -104,6 +107,19 @@ class SourcesConfig(BaseModel):
     teams: TeamsConfig = Field(default_factory=TeamsConfig)
     github: GitHubConfig = Field(default_factory=GitHubConfig)
     asana: AsanaConfig = Field(default_factory=AsanaConfig)
+
+
+class CustomConnector(BaseModel):
+    """Added on the Connectors page and kept in connectors.json, not in config.yaml."""
+    id: str
+    type: Literal["calendar", "feed", "inbox"]
+    name: str
+    enabled: bool = True
+    link: str = Field(default="", repr=False)  # can be private: never logged or sent to the page
+    key_hash: str = Field(default="", repr=False)  # inbox: sha256 of the key in its address
+    clashes: bool = True  # calendar: count its events when looking for clashes
+    keywords: list[str] = Field(default_factory=list)  # feed
+    level: Literal["normal", "low"] = "normal"  # feed
 
 
 class WowConfig(BaseModel):
@@ -141,6 +157,7 @@ class Config(BaseModel):
     sources: SourcesConfig = Field(default_factory=SourcesConfig)
     cloudflare_access: AccessConfig = Field(default_factory=AccessConfig)
     wow: WowConfig = Field(default_factory=WowConfig)
+    custom: list[CustomConnector] = Field(default_factory=list, exclude=True)  # set by app/settings.py
 
 
 def load_config(path: str | Path | None = None) -> Config:

@@ -83,6 +83,9 @@ def find_conflicts(events: list[dict], cfg: Config | None = None) -> dict[int, l
         for b in live[i + 1:]:
             if b["meta"]["start"] >= a["meta"]["end"]:
                 break
+            if a.get("source") != b.get("source") and _norm(a["title"]) == _norm(b["title"]) \
+                    and a["meta"]["start"] == b["meta"]["start"]:
+                continue  # the same event on two calendars
             out.setdefault(a["id"], []).append(b["title"])
             out.setdefault(b["id"], []).append(a["title"])
     return out
@@ -136,6 +139,8 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
         return "normal", f"FAT {when} · {meta.get('assignee', 'Unassigned')}"
     if kind == "reminder":
         return "high", "Reminder"
+    if kind in ("news", "note"):  # from a connector added on the Connectors page
+        return meta.get("level", "normal"), ""
     if kind == "mention":
         return "high", "Someone is waiting on you in Asana"
     if kind == "task":

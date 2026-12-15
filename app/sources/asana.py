@@ -5,12 +5,12 @@ owner wants from Asana; mentions and assigned tasks are left to Asana itself.
 """
 from __future__ import annotations
 
-import os
 import re
 from datetime import date, datetime, timedelta
 
 import httpx
 
+from ..settings import secret
 from .base import FetchContext, FetchResult, Item, SourceNotConfigured
 
 API = "https://app.asana.com/api/1.0"
@@ -39,9 +39,9 @@ class AsanaSource:
     name = "asana"
 
     def fetch(self, ctx: FetchContext) -> FetchResult:
-        token = os.environ.get("ASANA_TOKEN")
+        token = secret("ASANA_TOKEN")
         if not token:
-            raise SourceNotConfigured("ASANA_TOKEN is not set.")
+            raise SourceNotConfigured("No Asana token yet. Add one on the Connectors page.")
         c = ctx.cfg.sources.asana
         start, end = week_window(ctx.now.astimezone(ctx.tz).date())
         items = []

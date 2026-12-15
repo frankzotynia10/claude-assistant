@@ -24,7 +24,7 @@ CREATE TABLE IF NOT EXISTS items (
     fingerprint TEXT NOT NULL,
     priority TEXT,            -- NULL until triaged: ignore | low | normal | high
     reason TEXT,
-    status TEXT NOT NULL DEFAULT 'new',   -- new | done | dismissed | gone
+    status TEXT NOT NULL DEFAULT 'new',   -- new | done | dismissed | gone | off (its source is turned off)
     notified INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     last_seen TEXT NOT NULL,
@@ -196,6 +196,26 @@ class DB:
     def retire(self, source: str, external_id: str) -> None:
         self.x("UPDATE items SET status='gone' WHERE source=? AND external_id=? AND status='new'",
                (source, external_id))
+
+    def set_source_active(self, source: str, on: bool) -> None:
+        """Turning a source off hides its open items; turning it on brings them back."""
+        self.x("UPDATE items SET status=? WHERE source=? AND status=?",
+               ("new", source, "off") if on else ("off", source, "new"))
+
+    def patch_meta(self, source: str, changes: dict[str, Any]) -> None:
+        with self.lock:
+            for r in self.q("SELECT id, meta FROM items WHERE source=?", (source,)):
+                self.x("UPDATE items SET meta=? WHERE id=?",
+                       (json.dumps({**r["meta"], **changes}, sort_keys=True), r["id"]))
+
+    def forget_source(self, source: str) -> None:
+        self.x("DELETE FROM items WHERE source=?", (source,))
+        self.x("DELETE FROM source_status WHERE source=?", (source,))
+
+    def resort_group_chats(self) -> None:
+        """Group chats hidden by the "mentions" rule go back to Claude when that rule is lifted."""
+        self.x("UPDATE items SET priority=NULL WHERE source='teams' AND status='new'"
+               " AND reason='Group chat that doesn''t mention you'")
 
     def get_item(self, item_id: int) -> dict[str, Any] | None:
         rows = self.q("SELECT * FROM items WHERE id=?", (item_id,))

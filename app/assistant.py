@@ -11,7 +11,7 @@ from .db import DB, utcnow
 from .llm import Claude, LLMError
 from .notify import alert_items, send
 from .sources import build_sources
-from .sources.base import FetchContext, SourceNotConfigured
+from .sources.base import FetchContext, Item, SourceError, SourceNotConfigured
 from .triage import run_triage
 
 log = logging.getLogger(__name__)
@@ -28,6 +28,28 @@ class Assistant:
         self.llm = Claude(db, cfg)
         self.sources = build_sources(cfg)
         self._poll_lock = threading.Lock()
+        self._use_lock = threading.Lock()  # so a check under way can't refill a source just turned off
+
+    def use(self, cfg: Config) -> None:
+        """Switch to changed connector settings without a restart. Everything shares self.cfg."""
+        with self._use_lock:
+            self.cfg.sources, self.cfg.custom = cfg.sources, cfg.custom
+            self.sources = build_sources(self.cfg)
+
+    def _sort_and_alert(self, now) -> int:
+        alerts = run_triage(self.db, self.cfg, self.llm, now)
+        if alerts and alert_items(self.cfg, self.db, alerts):
+            self.db.mark_notified([a["id"] for a in alerts])
+        return len(alerts)
+
+    def receive(self, item: Item) -> None:
+        """One item sent to a private address: store, sort and alert."""
+        with self._poll_lock:
+            with self._use_lock:
+                if not any(c.id == item.source and c.enabled for c in self.cfg.custom):
+                    return
+                self.db.upsert_items([item], utcnow().isoformat())
+            self._sort_and_alert(utcnow())
 
     def poll(self) -> dict:
         if not self._poll_lock.acquire(blocking=False):
@@ -40,11 +62,17 @@ class Assistant:
                 seen_at = utcnow().isoformat()
                 try:
                     res = src.fetch(ctx)
-                    changed = self.db.upsert_items(res.items, seen_at)
-                    for kind in res.authoritative_kinds:
-                        self.db.mark_gone(src.name, kind, seen_at)
+                    with self._use_lock:
+                        if src.name not in {s.name for s in self.sources}:  # turned off meanwhile
+                            continue
+                        changed = self.db.upsert_items(res.items, seen_at)
+                        for kind in res.authoritative_kinds:
+                            self.db.mark_gone(src.name, kind, seen_at)
                     detail = f"{len(res.items)} fetched, {changed} new or changed"
                     self.db.set_source_status(src.name, "ok", detail)
+                except SourceError as e:
+                    detail = str(e)
+                    self.db.set_source_status(src.name, "error", detail)
                 except SourceNotConfigured as e:
                     detail = str(e)
                     self.db.set_source_status(src.name, "not_configured", detail)
@@ -53,10 +81,7 @@ class Assistant:
                     detail = f"{type(e).__name__}: {e}"
                     self.db.set_source_status(src.name, "error", detail)
                 result[src.name] = detail
-            alerts = run_triage(self.db, self.cfg, self.llm, now)
-            if alerts and alert_items(self.cfg, self.db, alerts):
-                self.db.mark_notified([a["id"] for a in alerts])
-            result["alerts"] = len(alerts)
+            result["alerts"] = self._sort_and_alert(now)
             return result
         finally:
             self._poll_lock.release()
@@ -68,20 +93,24 @@ class Assistant:
         now = utcnow()
         tz = FetchContext(self.cfg, self.db, now).tz
         out = {}
+        wanted = self.cfg.sources
         with self._poll_lock:  # don't triage at the same time as a poll
-            for name, items, complete in (
-                (relay.MAIL_SOURCE, relay.mail_items(body.emails, tz), False),
-                (relay.CAL_SOURCE, relay.event_items(body.events, tz), body.events_complete),
+            for name, items, complete, on in (
+                (relay.MAIL_SOURCE, relay.mail_items(body.emails, tz), False, wanted.outlook_mail.relay),
+                (relay.CAL_SOURCE, relay.event_items(body.events, tz), body.events_complete,
+                 wanted.outlook_calendar.relay),
             ):
+                if not on:  # switched off on the Connectors page
+                    continue
                 seen_at = utcnow().isoformat()
                 changed = self.db.upsert_items(items, seen_at)
                 if complete:
                     self.db.mark_gone(name, "event", seen_at)
                 if items or complete:
-                    self.db.set_source_status(name, "ok", f"{len(items)} relayed by the cloud task, "
+                    self.db.set_source_status(name, "ok", f"{len(items)} received, "
                                                           f"{changed} new or changed")
                 out[name] = changed
-            if body.me is not None:
+            if body.me is not None and wanted.teams.relay:
                 stored = {i["external_id"]: i for i in self.db.q(
                     "SELECT * FROM items WHERE source=?", (relay.TEAMS_SOURCE,))}
                 items, answered = relay.teams_items(body, tz, stored)
@@ -89,12 +118,9 @@ class Assistant:
                     self.db.retire(relay.TEAMS_SOURCE, cid)
                 out["teams"] = self.db.upsert_items(items, utcnow().isoformat())
                 self.db.set_source_status(relay.TEAMS_SOURCE, "ok",
-                                          f"{len(body.messages)} messages relayed by the cloud task, "
-                                          f"{out['teams']} chats new or changed")
-            alerts = run_triage(self.db, self.cfg, self.llm, now)
-            if alerts and alert_items(self.cfg, self.db, alerts):
-                self.db.mark_notified([a["id"] for a in alerts])
-        out["alerts"] = len(alerts)
+                                          f"{len(body.messages)} messages received, "
+                                          f"{out['teams']} chats changed")
+            out["alerts"] = self._sort_and_alert(now)
         return out
 
     def make_brief(self, push: bool = True) -> dict:

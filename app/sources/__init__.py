@@ -5,7 +5,7 @@ from .base import Source
 
 
 def build_sources(cfg: Config) -> list[Source]:
-    """The sources turned on in config.yaml. Imports are lazy so unused SDKs aren't needed."""
+    """The sources that are turned on. Imports are lazy so unused SDKs aren't needed."""
     s = cfg.sources
     out: list[Source] = []
     if s.gmail.enabled or s.google_calendar.enabled:
@@ -26,4 +26,8 @@ def build_sources(cfg: Config) -> list[Source]:
     if s.asana.enabled:
         from .asana import AsanaSource
         out.append(AsanaSource())
+    for c in cfg.custom:
+        if c.enabled and c.type in ("calendar", "feed"):
+            from .custom import CalendarLink, NewsFeed
+            out.append(CalendarLink(c) if c.type == "calendar" else NewsFeed(c))
     return out

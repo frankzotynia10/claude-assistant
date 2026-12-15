@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import secrets
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -14,14 +15,16 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import access, memory, notify, push, wow
 from .assistant import Assistant
 from .config import DATA_DIR, load_config
+from .connectors import ConnectorError, Connectors
 from .db import DB, utcnow
 from .llm import LimitReached, LLMError
+from .settings import Store
 from .sources.relay import RelayBody
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -29,13 +32,26 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # request lines carry URLs
 logging.getLogger("apscheduler").setLevel(logging.WARNING)  # the reminder check runs every 30 seconds
 log = logging.getLogger("assistant")
 
+
+def _hide_private_address(record: logging.LogRecord) -> bool:
+    """The key in /api/in/<key> is a secret, so keep it out of the request log."""
+    if isinstance(record.args, tuple):
+        record.args = tuple(re.sub(r"/api/in/[^\s?]+", "/api/in/***", a) if isinstance(a, str) else a
+                            for a in record.args)
+    return True
+
+
+logging.getLogger("uvicorn.access").addFilter(_hide_private_address)
+
 WEB = Path(__file__).parent / "web"
 PRIORITY_ORDER = {"ignore": 0, "low": 1, "normal": 2, "high": 3}
 
-cfg = load_config()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
+store = Store(DATA_DIR / "connectors.json", load_config())
+cfg = store.config()  # config.yaml plus what was changed on the Connectors page
 db = DB(DATA_DIR / "assistant.db")
 assistant = Assistant(cfg, db)
+connectors = Connectors(cfg, db, assistant, store)
 
 
 @asynccontextmanager
@@ -289,6 +305,95 @@ def _ingest(body: RelayBody) -> None:
         log.exception("Outlook relay failed")
 
 
+class ConnectorBody(BaseModel):
+    type: str = ""  # only when adding one
+    name: str | None = None
+    enabled: bool | None = None
+    settings: dict = Field(default_factory=dict)
+    link: str | None = None
+    token: str | None = None
+    forget_token: bool = False  # go back to the one in .env
+
+
+def _connector(fn, *args):
+    try:
+        return fn(*args)
+    except KeyError:
+        raise HTTPException(404, "No such connector.")
+    except ConnectorError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/connectors", dependencies=[Depends(auth)])
+def list_connectors():
+    return {"connectors": connectors.all(), "types": connectors.types(),
+            "behind_access": access.enabled(cfg.cloudflare_access)}
+
+
+@app.post("/api/connectors", dependencies=[Depends(auth)])
+def add_connector(body: ConnectorBody, background: BackgroundTasks):
+    out = _connector(connectors.add, body.type, body.model_dump())
+    background.add_task(assistant.poll)
+    return out
+
+
+@app.put("/api/connectors/{cid}", dependencies=[Depends(auth)])
+def update_connector(cid: str, body: ConnectorBody, background: BackgroundTasks):
+    row, note = _connector(connectors.update, cid, body.model_dump())
+    background.add_task(assistant.poll)
+    return {"connector": row, "note": note}
+
+
+@app.post("/api/connectors/{cid}/test", dependencies=[Depends(auth)])
+def test_connector(cid: str, body: ConnectorBody):
+    """Try a connector, with unsaved changes if given. Saves nothing."""
+    return {"note": _connector(connectors.test, cid, body.model_dump())}
+
+
+@app.post("/api/connectors/{cid}/address", dependencies=[Depends(auth)])
+def new_connector_address(cid: str):
+    """A new private address; the old one stops working."""
+    return {"address": _connector(connectors.new_address, cid)}
+
+
+@app.delete("/api/connectors/{cid}", dependencies=[Depends(auth)])
+def remove_connector(cid: str):
+    _connector(connectors.remove, cid)
+    return {"ok": True}
+
+
+class NoteBody(BaseModel):
+    title: str = Field(validation_alias=AliasChoices("title", "subject"))
+    message: str = Field(default="", validation_alias=AliasChoices("message", "text", "body"))
+    url: str = ""
+    priority: Literal["high", "normal", "low"] = "normal"  # high also sends a push
+    id: str = ""  # send the same id again to update the item
+
+    @field_validator("title", "message", "id")
+    @classmethod
+    def _short(cls, v: str, info) -> str:
+        v = v.strip()[:{"title": 200, "message": 2000, "id": 200}[info.field_name]]
+        if info.field_name == "title" and not v:
+            raise ValueError("title is empty")
+        return v
+
+
+@app.post("/api/in/{key}")
+def private_address(key: str, body: NoteBody, background: BackgroundTasks):
+    """Other tools send items here. The key in the address is what lets them in."""
+    if not connectors.behind(key):
+        raise HTTPException(404, "No such address.")
+    background.add_task(_receive, key, body.model_dump())
+    return {"ok": True}
+
+
+def _receive(key: str, note: dict) -> None:
+    try:
+        connectors.receive(key, note)
+    except Exception:
+        log.exception("could not file an item from a private address")
+
+
 @app.get("/api/reports", dependencies=[Depends(auth)])
 def list_reports(limit: int = 20):
     return db.reports(max(1, min(limit, 100)))
@@ -353,6 +458,7 @@ def status():
     )
     return {
         "sources": db.q("SELECT * FROM source_status ORDER BY source"),
+        "connector_problems": sum(c["state"] in ("error", "not_configured") for c in connectors.all()),
         "enabled_sources": [s.name for s in assistant.sources],
         "llm_calls_today": assistant.llm.calls_today(),
         "llm_daily_limit": cfg.llm.daily_call_limit,

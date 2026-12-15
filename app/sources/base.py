@@ -18,11 +18,15 @@ class SourceNotConfigured(Exception):
     """The source is enabled but its sign-in or token is missing or expired."""
 
 
+class SourceError(Exception):
+    """Something went wrong, in words that can be shown as they are."""
+
+
 @dataclass
 class Item:
     source: str
     external_id: str
-    kind: str  # email | event | pr | task | mention | fat | reminder
+    kind: str  # email | event | pr | task | mention | fat | reminder | message | news | note
     title: str
     body: str = ""
     url: str = ""
@@ -31,7 +35,12 @@ class Item:
     meta: dict[str, Any] = field(default_factory=dict)
 
     def fingerprint(self) -> str:
-        raw = json.dumps([self.title, self.body, self.ts, self.meta], sort_keys=True)
+        if self.kind == "news":  # feeds touch up old entries; once dismissed, stay dismissed
+            return hashlib.sha1(self.external_id.encode()).hexdigest()
+        meta, ts = self.meta, "" if self.kind == "note" else self.ts  # the same note sent again isn't new
+        if "label" in meta:  # renaming a connector doesn't change its items
+            meta = {k: v for k, v in meta.items() if k not in ("label", "calendar")}
+        raw = json.dumps([self.title, self.body, ts, meta], sort_keys=True)
         return hashlib.sha1(raw.encode()).hexdigest()
 
 
