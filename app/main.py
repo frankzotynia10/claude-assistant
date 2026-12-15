@@ -20,12 +20,14 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
 from . import access, memory, notify, push, wow
-from .assistant import Assistant
+from .assistant import ALERTS, Assistant
 from .config import DATA_DIR, load_config
 from .connectors import ConnectorError, Connectors
 from .db import DB, utcnow
 from .llm import LimitReached, LLMError
 from .settings import Store
+from .sources.base import Item
+from .sources.custom import web_url
 from .sources.relay import RelayBody
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -416,6 +418,19 @@ class NoteBody(BaseModel):
         if info.field_name == "title" and not v:
             raise ValueError("title is empty")
         return v
+
+
+class AlertBody(NoteBody):
+    source: str = Field(default="Alert", min_length=1, max_length=60)  # shown on the item
+
+
+@app.post("/api/alerts", dependencies=[Depends(auth)])
+def add_alert(body: AlertBody, background: BackgroundTasks):
+    """Something your own server noticed, for the Inbox. High priority also sends a push."""
+    background.add_task(assistant.receive, Item(
+        source=ALERTS, external_id=body.id or secrets.token_hex(8), kind="note", title=body.title, body=body.message,
+        url=web_url(body.url), ts=utcnow().isoformat(), meta={"label": body.source, "level": body.priority}))
+    return {"ok": True}
 
 
 @app.post("/api/in/{key}")

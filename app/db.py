@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -117,6 +117,13 @@ def _row(r: sqlite3.Row) -> dict[str, Any]:
     return d
 
 
+QUIET = timedelta(hours=12)
+
+
+def _quiet(last_seen: str, now: str) -> bool:
+    return datetime.fromisoformat(now) - datetime.fromisoformat(last_seen) > QUIET
+
+
 class DB:
     def __init__(self, path: str | Path):
         self.conn = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None)
@@ -150,14 +157,15 @@ class DB:
         """Insert new items and refresh changed ones. Returns how many were new or changed.
 
         A changed item (say a PR whose CI went from passing to failing) goes back to
-        status 'new' and is triaged and, if it is important, alerted again.
+        status 'new' and is triaged and, if it is important, alerted again. So does a note
+        another tool sends again after a quiet spell: the same failure is back.
         """
         changed = 0
         with self.lock:
             for it in items:
                 fp = it.fingerprint()
                 rows = self.q(
-                    "SELECT id, fingerprint, status FROM items WHERE source=? AND external_id=?",
+                    "SELECT id, fingerprint, status, last_seen FROM items WHERE source=? AND external_id=?",
                     (it.source, it.external_id),
                 )
                 meta = json.dumps(it.meta, sort_keys=True)
@@ -169,7 +177,7 @@ class DB:
                          meta, fp, seen_at, seen_at),
                     )
                     changed += 1
-                elif rows[0]["fingerprint"] != fp:
+                elif rows[0]["fingerprint"] != fp or (it.kind == "note" and _quiet(rows[0]["last_seen"], seen_at)):
                     self.x(
                         "UPDATE items SET kind=?, title=?, body=?, url=?, ts=?, meta=?, fingerprint=?,"
                         " priority=NULL, reason=NULL, notified=0, status='new', last_seen=? WHERE id=?",

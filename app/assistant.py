@@ -22,6 +22,9 @@ FIX_SYSTEM = (
 )
 
 
+ALERTS = "alerts"  # the source of items sent to /api/alerts
+
+
 class Assistant:
     def __init__(self, cfg: Config, db: DB):
         self.cfg, self.db = cfg, db
@@ -43,10 +46,10 @@ class Assistant:
         return len(alerts)
 
     def receive(self, item: Item) -> None:
-        """One item sent to a private address: store, sort and alert."""
+        """One item another tool sent in: store, sort and alert."""
         with self._poll_lock:
             with self._use_lock:
-                if not any(c.id == item.source and c.enabled for c in self.cfg.custom):
+                if item.source != ALERTS and not any(c.id == item.source and c.enabled for c in self.cfg.custom):
                     return
                 self.db.upsert_items([item], utcnow().isoformat())
             self._sort_and_alert(utcnow())

@@ -336,12 +336,26 @@ Every `/api` request except `/api/health`, `/api/in/...` and `/api/siri/...` nee
 | POST | `/api/connectors/{id}/test` | Try it, with unsaved changes if given |
 | POST | `/api/connectors/{id}/address` | Replace a private address |
 | PUT | `/api/discord` | Choose the Discord channel for the auction house report: `{"webhook"}`, empty to forget it |
+| POST | `/api/alerts` | [Put an alert in the Inbox](#alerts-from-your-own-server) |
 | POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
 | POST | `/api/siri/{key}` | `{"say": "..."}`. Answers in plain text, ending in `?` if it needs a reply |
 | POST | `/api/poll` | Check all sources now |
 | GET | `/api/status` | Source health and Claude usage |
 
 `/api/push/*` is used by the web app to manage notifications.
+
+### Alerts from your own server
+
+For anything that can send your API token, such as a backup script or a watchdog in n8n:
+
+```sh
+curl -X POST http://<server>:8787/api/alerts -H "Authorization: Bearer $API_TOKEN" -H "Content-Type: application/json" \
+  -d '{"title": "Backup failed", "message": "Disk full", "source": "Backup", "priority": "high", "id": "backup"}'
+```
+
+It takes the same fields as a [private address](#private-addresses), plus `source`, the name shown on
+the item. Give each kind of alert its own `id`, so a later "works again" replaces the failure. If you've
+marked one done and it keeps coming, it stays quiet; after 12 hours without it, the next one is new again.
 
 ### Private addresses
 
@@ -353,7 +367,8 @@ curl -X POST http://<server>:8787/api/in/<key> -H "Content-Type: application/jso
 ```
 
 Only `title` is required. You can also send `url`, which adds an Open button. `priority` is `high`
-(also sends a push), `normal` or `low`. Sending the same `id` again updates that item.
+(also sends a push), `normal` or `low`. Sending the same `id` again updates that item,
+or brings it back if it changed or 12 hours have passed.
 
 The address is shown once, so copy it then. If your public address is behind Cloudflare Access, tools
 have to use the server's home network address, because Access blocks anything that can't sign in.

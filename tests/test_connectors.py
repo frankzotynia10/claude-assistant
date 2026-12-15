@@ -223,6 +223,25 @@ def test_private_address(client):  # noqa: F811
     assert send(new, title="while off").status_code == 404 and inbox(client) == []
 
 
+def test_alerts(client):  # noqa: F811
+    import app.main as m
+    send = lambda **b: client.post("/api/alerts", json={"title": "Backup failed", "message": "Disk full",
+                                                        "source": "Backup", "id": "backup", **b}, headers=H)
+    assert client.post("/api/alerts", json={"title": "x"}).status_code == 401
+    assert send(priority="high").status_code == 200
+    it, = inbox(client)
+    assert (it["title"], it["body"], it["priority"], it["meta"]["label"]) == ("Backup failed", "Disk full", "high", "Backup")
+    assert len(client.sent) == 1
+    client.post(f"/api/items/{it['id']}/status", json={"status": "done"}, headers=H)
+    send(priority="high")  # still failing an hour later: you know already
+    assert inbox(client) == [] and len(client.sent) == 1
+    m.db.x("UPDATE items SET last_seen=? WHERE id=?", ((m.utcnow() - timedelta(days=7)).isoformat(), it["id"]))
+    send(priority="high")  # failing again next week is news, with the same words
+    assert [i["title"] for i in inbox(client)] == ["Backup failed"] and len(client.sent) == 2
+    send(title="Backup works again", priority="low")  # takes the place of the failure, quietly
+    assert [(i["title"], i["priority"]) for i in inbox(client)] == [("Backup works again", "low")] and len(client.sent) == 2
+
+
 def test_private_address_stays_out_of_the_log(client):  # noqa: F811
     from app.main import _hide_private_address
     r = logging.LogRecord("uvicorn.access", 20, "", 0, '%s - "%s %s HTTP/%s" %d',
