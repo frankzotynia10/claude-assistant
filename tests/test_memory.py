@@ -70,7 +70,7 @@ def test_reminder_then_move_it(db, cfg):
     r = memory.reminders(db)[0]
     assert r["due"] == "2026-12-16T14:00:00+00:00"
     reply = f'@@ {{"do": "cancel", "id": {r["id"]}}}\n@@ {{"do": "remind", "text": "Call Dana", "at": "2026-12-16T15:00"}}'
-    asker(db, cfg, reply)("make it 3pm instead", [(True, "remind me tomorrow at 9 to call Dana"), (False, out)])
+    asker(db, cfg, reply)("actually make it 3pm", [(True, "remind me tomorrow at 9 to call Dana"), (False, out)])
     assert [x["due"] for x in memory.reminders(db)] == ["2026-12-16T20:00:00+00:00"]
 
 

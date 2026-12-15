@@ -37,7 +37,7 @@ INTENT = {
 ACTION_HELP = """\
 You can also save facts and set reminders, only when the owner's message asks for it. To do so, end \
 your reply with one line per action, each starting with @@ followed by JSON:
-@@ {"do": "remember", "text": "<one short fact about the owner>"}
+@@ {"do": "remember", "text": "<one short fact in the owner's own words, like: Dana is my manager>"}
 @@ {"do": "forget", "id": <fact number>}
 @@ {"do": "remind", "text": "<what to do>", "at": "<YYYY-MM-DDTHH:MM in the owner's local time>", "repeat": null}
 @@ {"do": "cancel", "id": <reminder number>}
@@ -223,9 +223,12 @@ def split_reply(reply: str) -> tuple[str, list[dict]]:
 def apply(db: DB, cfg: Config, actions: list[dict], asked: str, now: datetime) -> list[str]:
     """Carry out the actions the owner's words (`asked`) call for; returns confirmations."""
     out = []
+    wants = {do for do, words in INTENT.items() if words.search(asked)}
+    if "remind" in wants and any(a.get("do") == "remind" for a in actions):
+        wants.add("cancel")  # "actually make it 3pm": moving one is a cancel plus a new reminder
     for a in actions:
         do = a.get("do")
-        if do not in INTENT or not INTENT[do].search(asked):
+        if do not in wants:
             log.warning("action %r dropped: the owner didn't ask for it", do)
             continue
         if do == "remember":
@@ -249,4 +252,4 @@ def context(db: DB, cfg: Config, now: datetime) -> str:
     fs = [f"[{f['id']}] {f['text']}" for f in facts(db)] or ["(none)"]
     rs = [f"[{r['id']}] {describe(datetime.fromisoformat(r['due']), tz, r['repeat'], now)}: {r['text']}"
           for r in reminders(db)] or ["(none)"]
-    return "Saved facts about the owner:\n" + "\n".join(fs) + "\n\nUpcoming reminders:\n" + "\n".join(rs)
+    return "Saved facts, in the owner's words ('I' is the owner):\n" + "\n".join(fs) + "\n\nUpcoming reminders:\n" + "\n".join(rs)
