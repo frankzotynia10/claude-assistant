@@ -34,7 +34,8 @@
   .wrap { max-width: 640px; margin: 0 auto; padding: 0 18px; }
 
   /* ---- top bar ---- */
-  .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 10px 0 4px; }
+  /* iOS 26 blurs a band under the status bar in Home Screen apps; keep the header below it. */
+  .topbar { display: flex; align-items: center; justify-content: space-between; min-height: 44px; padding: 34px 0 4px; }
   .round { width: 44px; height: 44px; border-radius: 50%; background: var(--surface); display: grid; place-items: center;
            border: 1px solid var(--line); }
   .round svg { width: 20px; height: 20px; }
