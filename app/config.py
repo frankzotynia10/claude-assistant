@@ -60,8 +60,17 @@ class OutlookMailConfig(BaseModel):
     max_results: int = 40
 
 
+class EventFilter(BaseModel):
+    """Show only meetings that match at least one of these; the rest are hidden."""
+    title_contains: list[str] = Field(default_factory=list)  # any case, e.g. "tech call"
+    organizer: bool = False  # meetings you organize
+    description_mentions: list[str] = Field(default_factory=list)  # whole words, e.g. your name
+
+
 class OutlookCalendarConfig(BaseModel):
     enabled: bool = False
+    # Leave unset to see every Outlook meeting (also applies to the relayed calendar).
+    only_if: EventFilter | None = None
 
 
 class GitHubConfig(BaseModel):

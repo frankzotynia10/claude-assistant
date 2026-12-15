@@ -107,6 +107,31 @@ def test_gmail_actionable_only_hides_low(tmp_path):
     assert got == {ids[0]: ("ignore", "Shipping notice"), ids[1]: ("ignore", "Receipt")}
 
 
+def test_work_meeting_filter():
+    from app.config import EventFilter
+    c = cfg()
+    c.sources.outlook_calendar.only_if = EventFilter(
+        title_contains=["tech call", "on your network"], organizer=True, description_mentions=["Frank", "Zotynia"])
+
+    def meeting(title, **meta):
+        it = ev(1, "2026-12-15T15:00:00+00:00", "2026-12-15T16:00:00+00:00", **meta)
+        it.update(title=title, source="outlook_calendar")
+        return rule_priority(it, c, TODAY, {})[0]
+
+    assert meeting("AB12345 EXAMPLE CITY - Tech call") == "normal"
+    assert meeting("Site tech-call") == "normal"
+    assert meeting("Example Co On Your Network call #2") == "normal"
+    assert meeting("Weekly sync", organizer=True) == "normal"
+    assert meeting("Site check-in", notes="Agenda: Frank to walk through the upgrade.") == "normal"
+    assert meeting("Site check-in", notes="Frankly, nothing new.") == "ignore"  # whole words only
+    assert meeting("External Issues Review") == "ignore"
+    assert meeting("Techcall-ish thing") == "ignore"
+    # Other calendars and unset filters are untouched
+    personal = ev(2, "2026-12-15T15:00:00+00:00", "2026-12-15T16:00:00+00:00")
+    personal.update(title="Dentist", source="google_calendar")
+    assert rule_priority(personal, c, TODAY, {})[0] == "normal"
+
+
 # ---- parsing ----------------------------------------------------------------
 
 def test_parse_when():

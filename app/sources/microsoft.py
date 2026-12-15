@@ -113,7 +113,7 @@ class OutlookCalendarSource:
                 "$top": "100",
                 "$orderby": "start/dateTime",
                 "$select": "id,subject,start,end,isAllDay,location,webLink,responseStatus,"
-                           "isCancelled,showAs",
+                           "isCancelled,showAs,isOrganizer,bodyPreview",
             },
             headers={"Prefer": 'outlook.timezone="UTC"'},
         )
@@ -141,6 +141,8 @@ class OutlookCalendarSource:
                     "cancelled": bool(ev.get("isCancelled")),
                     "busy": ev.get("showAs") not in ("free", "workingElsewhere"),
                     "calendar": "Outlook",
+                    "organizer": bool(ev.get("isOrganizer")),
+                    "notes": " ".join((ev.get("bodyPreview") or "").split())[:600],
                 },
             ))
         return FetchResult(items, {"event"})

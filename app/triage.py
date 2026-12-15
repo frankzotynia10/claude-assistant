@@ -50,11 +50,29 @@ def _hide_low(item: dict, cfg: Config) -> bool:
     return item["kind"] == "email" and item.get("source") == "gmail" and cfg.sources.gmail.actionable_only
 
 
+def filtered_out(item: dict, cfg: Config) -> bool:
+    """Outlook meetings that match none of sources.outlook_calendar.only_if."""
+    f = cfg.sources.outlook_calendar.only_if
+    if f is None or item.get("source") != "outlook_calendar":
+        return False
+    words = lambda x: " ".join(re.sub(r"[^a-z0-9]+", " ", (x or "").lower()).split())
+    title, meta = f" {words(item['title'])} ", item["meta"]
+    if any(words(t) and f" {words(t)} " in title for t in f.title_contains):
+        return False
+    if f.organizer and meta.get("organizer"):
+        return False
+    notes = meta.get("notes") or ""
+    return not any(
+        w.strip() and re.search(rf"(?<!\w){re.escape(w.strip())}(?!\w)", notes, re.I)
+        for w in f.description_mentions
+    )
+
+
 def find_conflicts(events: list[dict], cfg: Config | None = None) -> dict[int, list[str]]:
     """Overlapping timed events you're attending and marked busy for, across all calendars."""
     live = [
         e for e in events
-        if not (cfg and hidden_event(e["title"], cfg))
+        if not (cfg and (hidden_event(e["title"], cfg) or filtered_out(e, cfg)))
         and not e["meta"].get("all_day") and e["meta"].get("busy", True)
         and not e["meta"].get("cancelled") and e["meta"].get("response") != "declined"
     ]
@@ -87,6 +105,8 @@ def rule_priority(item: dict, cfg: Config, today: date, conflicts: dict[int, lis
     if kind == "event":
         if hidden_event(item["title"], cfg):
             return "ignore", "Hidden event title"
+        if filtered_out(item, cfg):
+            return "ignore", "Not a meeting you track"
         if meta.get("cancelled") or meta.get("response") == "declined":
             return "ignore", "Cancelled or declined"
         if item["id"] in conflicts:

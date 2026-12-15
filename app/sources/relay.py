@@ -53,6 +53,8 @@ class RelayEvent(BaseModel):
     calendarOwnerResponse: str | None = None
     location: str | None = None
     webLink: str | None = None
+    isOrganizer: bool = False
+    summary: str | None = None  # start of the description
 
 
 class RelayBody(BaseModel):
@@ -113,6 +115,7 @@ def event_items(events: list[RelayEvent], tz: ZoneInfo) -> list[Item]:
     out = []
     for ev in events:
         response = (ev.calendarOwnerResponse or "none")
+        organizer = ev.isOrganizer or response == "organizer"
         if response == "organizer":
             response = "accepted"
         start = _when(ev.start, ev.isAllDay, tz)
@@ -125,6 +128,7 @@ def event_items(events: list[RelayEvent], tz: ZoneInfo) -> list[Item]:
             meta={"start": start, "end": _when(ev.end, ev.isAllDay, tz), "all_day": ev.isAllDay,
                   "response": response, "cancelled": ev.isCancelled,
                   "busy": (ev.showAs or "busy") not in ("free", "workingElsewhere"),
-                  "calendar": "Outlook"},
+                  "calendar": "Outlook", "organizer": organizer,
+                  "notes": " ".join(_s(ev.summary, 2000).split())[:600]},
         ))
     return out

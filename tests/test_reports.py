@@ -52,7 +52,7 @@ EVENT = {"id": "AAkA1", "subject": "Site call", "start": {"dateTime": "2026-12-1
          "location": "Microsoft Teams Meeting", "webLink": "javascript:alert(1)"}
 PTO = {"id": "AAkA2", "subject": "PTO", "start": {"dateTime": "2026-12-14T00:00:00.0000000", "timeZone": "UTC"},
        "end": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"}, "isAllDay": True,
-       "calendarOwnerResponse": "organizer", "showAs": "oof"}
+       "calendarOwnerResponse": "organizer", "showAs": "oof", "summary": "Out\r\n\r\nall day"}
 
 
 def test_outlook_relay(client, monkeypatch):
@@ -71,6 +71,8 @@ def test_outlook_relay(client, monkeypatch):
     assert ev["meta"]["response"] == "notResponded"
     pto = items["AAkA2"]  # all-day: local midnight in the configured timezone (UTC in tests)
     assert pto["ts"] == "2026-12-14T00:00:00+00:00" and pto["meta"]["response"] == "accepted"
+    assert pto["meta"]["organizer"] is True and pto["meta"]["notes"] == "Out all day"
+    assert ev["meta"]["organizer"] is False
 
     # A later complete event list without PTO retires it; mail is never retired.
     client.post("/api/relay/outlook", headers=H, json={"events": [EVENT], "events_complete": True})
