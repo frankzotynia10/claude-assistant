@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS facts (
 CREATE TABLE IF NOT EXISTS reminders (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
-    due TEXT NOT NULL,        -- UTC
+    due TEXT NOT NULL,        -- UTC time, or just a date or '' (both: listed, no alert)
     text TEXT NOT NULL,
     repeat TEXT               -- NULL | daily | weekdays | weekly
 );

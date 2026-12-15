@@ -412,6 +412,25 @@ function itemRow(it) {
   return row;
 }
 
+function reminderRow(r) {
+  const row = el("div", { class: "item" });
+  const done = async () => {
+    row.classList.add("leaving");
+    try {
+      await api(`/api/reminders/${r.id}/done`, { method: "POST" });
+      setTimeout(() => { if (r.repeat) return render(); row.remove(); counts(); }, 250);  // a repeating one moves to its next time
+    } catch (e) { alert(e.message); render(); }
+  };
+  const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done: " + r.text }, svg(ICON.check));
+  box.onclick = () => { box.classList.add("done"); done(); };
+  const when = r.when && r.when[0].toUpperCase() + r.when.slice(1);
+  row.append(box, el("div", { class: "body", style: "cursor:default" }, el("div", { class: "t" }, r.text),
+    when || r.due ? el("div", { class: "meta" }, r.due ? el("span", { class: "lvl high" }, "Due") : null, r.due ? " · " : "", when) : null));
+  swipeLeft(row, done);
+  if (r.due) row.dataset.priority = "high";
+  return row;
+}
+
 let swiping = false;  // a sideways swipe is under way, so pull to refresh stays out of it
 function swipeLeft(row, done) {
   let x0 = null, y0 = 0, t0 = 0, dx = 0, active = false;
@@ -467,12 +486,15 @@ async function renderInbox() {
   t1.onclick = () => { showLow = false; render(); }; t2.onclick = () => { showLow = true; render(); };
   $titles.replaceChildren(t1, t2, el("span", { class: "spacer" }));
   $sub.textContent = greeting();
-  const items = await api(`/api/items?min_priority=${showLow ? "low" : "normal"}`);
+  const [all, reminders] = await Promise.all([api(`/api/items?min_priority=${showLow ? "low" : "normal"}`), api("/api/reminders")]);
+  const items = all.filter(i => i.kind !== "reminder");  // those are in the Reminders section
   const groups = ["high", "normal", "low"].map(p => [p, items.filter(i => i.priority === p)]).filter(([, l]) => l.length);
-  show(...(groups.length ? groups.map(([p, l]) => el("div", { class: "group" },
-      el("div", { class: "section" }, LEVEL[p], el("b", {}, l.length)), el("div", { class: "list" }, l.map(itemRow))))
-    : [emptyInbox()]));
-  setBadge(items.filter(i => i.priority === "high").length);
+  const group = (title, rows) => el("div", { class: "group" },
+    el("div", { class: "section" }, title, el("b", {}, rows.length)), el("div", { class: "list" }, rows));
+  const sections = groups.map(([p, l]) => group(LEVEL[p], l.map(itemRow)));
+  if (reminders.length) sections.unshift(group("Reminders", reminders.map(reminderRow)));
+  show(...(sections.length ? sections : [emptyInbox()]));
+  setBadge(items.filter(i => i.priority === "high").length + reminders.filter(r => r.due).length);
 }
 
 // ---- brief ----

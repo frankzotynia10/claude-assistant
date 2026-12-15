@@ -136,3 +136,15 @@ def test_memory_api(client):
     assert c.delete(f"/api/memory/facts/{m['facts'][0]['id']}", headers=h).status_code == 200
     assert c.delete("/api/memory/items/1", headers=h).status_code == 422
     assert c.get("/api/memory", headers=h).json()["facts"] == []
+
+
+def test_reminders_api(client):
+    import app.main as m
+    m.memory.add_reminder(m.db, m.cfg, "Buy a ladder", None, None, m.utcnow())
+    assert client.get("/api/reminders").status_code == 401
+    r = client.get("/api/reminders", headers=H).json()[0]
+    assert r["text"] == "Buy a ladder" and r["when"] == "" and not r["due"]
+    assert client.get("/api/memory", headers=H).json()["reminders"][0]["when"] == "no time"
+    assert client.post(f"/api/reminders/{r['id']}/done", headers=H).json() == {"ok": True}
+    assert client.post(f"/api/reminders/{r['id']}/done", headers=H).status_code == 404
+    assert client.get("/api/reminders", headers=H).json() == []

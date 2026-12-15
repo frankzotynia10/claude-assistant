@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from .config import Config
 from .db import DB
-from .memory import ACTION_HELP
+from .memory import ACTION_HELP, open_reminders
 
 BRIEF_SYSTEM = (
     "You write a short, plain morning brief for one person from a digest of their calendar, "
@@ -55,7 +55,7 @@ def digest(db: DB, cfg: Config, now: datetime) -> str:
         f"- {f['meta']['due_on']} {f['title']} ({f['meta'].get('assignee', 'Unassigned')})"
         for f in sorted((i for i in items if i["kind"] == "fat"), key=lambda i: i["meta"]["due_on"])
     ])
-    section("Reminders that went off and aren't done", [f"- {r['title']}" for r in items if r["kind"] == "reminder"])
+    section("Reminders due and not done", [f"- {r['text']}" for r in open_reminders(db, cfg, now) if r["due"]])
     section("Pull requests", [f"- [{p['priority']}] {p['title']} — {p['reason']}" for p in items if p["kind"] == "pr"])
     mails = [m for m in items if m["kind"] == "email"]
     mails.sort(key=lambda m: m["priority"] != "high")

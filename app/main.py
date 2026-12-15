@@ -172,12 +172,25 @@ def not_important(item_id: int):
     return {"ok": True}
 
 
+@app.get("/api/reminders", dependencies=[Depends(auth)])
+def list_reminders():
+    """The Reminders list: gone off, still to come, and ones with no time."""
+    return memory.open_reminders(db, cfg, utcnow())
+
+
+@app.post("/api/reminders/{reminder_id}/done", dependencies=[Depends(auth)])
+def finish_reminder(reminder_id: int):
+    if not memory.finish_reminder(db, cfg, reminder_id, utcnow()):
+        raise HTTPException(404, "Already gone.")
+    return {"ok": True}
+
+
 @app.get("/api/memory", dependencies=[Depends(auth)])
 def get_memory():
     tz, now = ZoneInfo(cfg.timezone), utcnow()
     return {
         "facts": memory.facts(db),
-        "reminders": [{**r, "when": memory.describe(datetime.fromisoformat(r["due"]), tz, r["repeat"], now)}
+        "reminders": [{**r, "when": memory.due_text(r["due"], tz, r["repeat"], now) or "no time"}
                       for r in memory.reminders(db)],
         "feedback": memory.feedback(db),
         "muted": sorted(memory.muted(db)),

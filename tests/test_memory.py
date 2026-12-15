@@ -109,6 +109,42 @@ def test_fire_due(db, cfg, monkeypatch):
     assert [i["title"] for i in open_] == ["Call Dana", "Stretch"]
 
 
+def test_no_time_means_list_only(db, cfg, monkeypatch):
+    sent = []
+    monkeypatch.setattr(notify, "send", lambda c, d, title, *a, **k: sent.append(title) or True)
+    out = asker(db, cfg, '@@ {"do": "remind", "text": "Buy a ladder", "at": null}')("remind me to buy a ladder")
+    assert out == "✓ Added to your reminders, with no alert: Buy a ladder"
+    assert "for Friday, Dec 18, with no alert" in memory.add_reminder(db, cfg, "Book a van", "2026-12-18", None, NOW)
+    assert "already passed" in memory.add_reminder(db, cfg, "x", "2026-12-14", None, NOW)
+    assert "needs a time" in memory.add_reminder(db, cfg, "x", None, "daily", NOW)
+    later = NOW + timedelta(days=4)
+    assert memory.fire_due(db, cfg, later) == 0 and sent == []
+    rows = memory.open_reminders(db, cfg, later)
+    assert [(r["text"], r["when"], r["due"]) for r in rows] == [("Book a van", "yesterday", True), ("Buy a ladder", "", False)]
+    assert "no time: Buy a ladder" in memory.context(db, cfg, NOW)
+
+
+def test_list_order_and_ticking(db, cfg, monkeypatch):
+    monkeypatch.setattr(notify, "send", lambda *a, **k: True)
+    memory.add_reminder(db, cfg, "Someday", None, None, NOW)
+    memory.add_reminder(db, cfg, "Tomorrow", "2026-12-16T09:00", None, NOW)
+    memory.add_reminder(db, cfg, "Stretch", "2026-12-15T09:30", "daily", NOW)
+    texts = lambda at: [r["text"] for r in memory.open_reminders(db, cfg, at)]
+    assert texts(NOW) == ["Stretch", "Tomorrow", "Someday"]  # listed as soon as they're set
+    later = NOW + timedelta(minutes=31)
+    memory.fire_due(db, cfg, later)
+    rows = memory.open_reminders(db, cfg, later)
+    assert [(r["text"], r["due"]) for r in rows] == [("Stretch", True), ("Tomorrow", False), ("Someday", False)]
+    tick = lambda text: memory.finish_reminder(db, cfg, {r["text"]: r["id"] for r in memory.open_reminders(db, cfg, later)}[text], later)
+    assert tick("Stretch") and texts(later) == ["Tomorrow", "Stretch", "Someday"]  # back, for its next time
+    due = lambda: next(r["due"] for r in memory.reminders(db) if r["text"] == "Stretch")
+    assert due() == "2026-12-16T14:30:00+00:00"
+    assert tick("Stretch") and due() == "2026-12-17T14:30:00+00:00"  # ticked early: skips one
+    assert tick("Tomorrow") and tick("Someday") and texts(later) == ["Stretch"]
+    assert memory.fire_due(db, cfg, NOW + timedelta(days=1)) == 0  # ticked before its time, so no alert
+    assert not memory.finish_reminder(db, cfg, 999, later)
+
+
 def test_failed_push_is_retried_by_the_poll(db, cfg, monkeypatch):
     monkeypatch.setattr(notify, "send", lambda *a, **k: False)
     memory.add_reminder(db, cfg, "Call Dana", "2026-12-15T09:00", None, NOW)

@@ -8,7 +8,7 @@ It runs as one small Docker container, uses your existing Claude subscription, a
 iPhone as a home-screen app.
 
 <p align="center">
-  <img src="docs/inbox.jpg" width="250" alt="Inbox: items grouped by what needs you">
+  <img src="docs/inbox.jpg" width="250" alt="Inbox: reminders first, then items grouped by what needs you">
   <img src="docs/ask.jpg" width="250" alt="Ask: questions and reminders in a chat">
   <img src="docs/memory.jpg" width="250" alt="Memory: saved facts, reminders and mail marked not important">
   <img src="docs/connectors.jpg" width="250" alt="Connectors: switches for each source, and adding new ones">
@@ -23,7 +23,8 @@ iPhone as a home-screen app.
 
 ### Inbox
 
-Everything that needs you, sorted into **Needs you** and **Worth a look**. The "Everything" view adds
+Your [reminders](#ask-and-memory) first, then everything that needs you, sorted into **Needs you** and
+**Worth a look**. The "Everything" view adds
 low-priority items. New "Needs you" items are pushed to your phone.
 
 - Tap an item to expand it, tick the box when it's done, or swipe left to dismiss it.
@@ -80,8 +81,10 @@ Chat about your day, with follow-up questions:
 > **Remind me every weekday at 8:30 to check the test list** … **Actually make it 9**
 
 - **Facts** you ask it to remember are used in every answer and when sorting mail.
-- **Reminders** can be one-off, daily, weekdays or weekly. They arrive as a push and stay in the Inbox
-  until you mark them done.
+- **Reminders** go to the top of your Inbox as soon as you set them and stay there until you tick them.
+  Give a time and you also get a push then. With no time, or only a day, there's no alert.
+- **Repeating reminders** can be daily, weekdays or weekly, and need a time. Ticking one moves it to its
+  next time; remove it for good under Memory.
 - The **Memory** page lists everything it has saved, with a button to remove each one.
 
 ### Reports
@@ -288,6 +291,8 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 | POST | `/api/items/{id}/suggest-fix` | Suggest a fix for failing checks |
 | GET | `/api/items/{id}/suggestions` | Earlier fix suggestions |
 | POST | `/api/ask` | `{"question": "...", "history": [{"me": true, "text": "..."}]}` |
+| GET | `/api/reminders` | The Reminders list |
+| POST | `/api/reminders/{id}/done` | Tick one. A repeating one moves to its next time |
 | GET | `/api/memory` | Facts, reminders and mail marked not important |
 | DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` |
 | GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |

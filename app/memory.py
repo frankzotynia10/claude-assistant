@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime, timedelta, timezone
+import threading
+from datetime import date, datetime, timedelta, timezone
 from email.utils import parseaddr
 from zoneinfo import ZoneInfo
 
@@ -39,10 +40,13 @@ You can also save facts and set reminders, only when the owner's message asks fo
 your reply with one line per action, each starting with @@ followed by JSON:
 @@ {"do": "remember", "text": "<one short fact in the owner's own words, like: Dana is my manager>"}
 @@ {"do": "forget", "id": <fact number>}
-@@ {"do": "remind", "text": "<what to do>", "at": "<YYYY-MM-DDTHH:MM in the owner's local time>", "repeat": null}
+@@ {"do": "remind", "text": "<what to do>", "at": "<YYYY-MM-DDTHH:MM in the owner's local time, or YYYY-MM-DD, or null>", "repeat": null}
 @@ {"do": "cancel", "id": <reminder number>}
 "repeat" is null, "daily", "weekdays" or "weekly". To move a reminder, cancel it and set a new one. \
-If a reminder has a day but no time, use 09:00; if you can't tell when it should be, ask. \
+Never invent a time or ask for one: if the owner gives a day but no time, "at" is just the date, and \
+if they give neither, "at" is null. Those stay on their list without an alert. Words like "in the \
+morning" (09:00), "at noon" or "tonight" (20:00) do count as a time. Only a repeating reminder needs \
+a time, so ask if it's missing. \
 The app shows its own confirmation, so never claim that something was saved, set or cancelled, and \
 never mention the @@ lines. With only an action to do, reply with just the @@ lines."""
 
@@ -83,8 +87,69 @@ def delete(db: DB, table: str, row_id: int) -> dict | None:
 # ---- reminders ----------------------------------------------------------------
 
 
+_reminder_lock = threading.RLock()  # so ticking one can't race with it going off
+
+
 def reminders(db: DB) -> list[dict]:
-    return db.q("SELECT id, due, text, repeat FROM reminders ORDER BY due")
+    """Reminders that haven't gone off. `due` is a UTC time, just a date (no alert), or "" (no alert).
+    Soonest first, undated last."""
+    return db.q("SELECT id, due, text, repeat FROM reminders ORDER BY due='', due, id")
+
+
+def _timed(due: str) -> bool:
+    return "T" in due
+
+
+def due_text(due: str, tz: ZoneInfo, repeat: str | None, now: datetime) -> str:
+    if not due:
+        return ""
+    if _timed(due):
+        return describe(datetime.fromisoformat(due), tz, repeat, now)
+    return _day(date.fromisoformat(due), now.astimezone(tz).date())
+
+
+def _day(d: date, today: date) -> str:
+    near = {-1: "yesterday", 0: "today", 1: "tomorrow"}.get((d - today).days)
+    return near or f"{d:%A, %b} {d.day}" + (f", {d.year}" if d.year != today.year else "")
+
+
+def _gone_off(db: DB) -> dict[int, dict]:
+    """Inbox items for reminders that went off and aren't done, by reminder id."""
+    rows = db.q("SELECT * FROM items WHERE source='reminder' AND status='new' ORDER BY ts")
+    return {int(r["external_id"].split("@")[0]): r for r in rows}
+
+
+def open_reminders(db: DB, cfg: Config, now: datetime) -> list[dict]:
+    """Everything for the Reminders list, one row each: due ones first, then by time, undated last."""
+    tz = ZoneInfo(cfg.timezone)
+    today = now.astimezone(tz).date().isoformat()
+    with _reminder_lock:
+        off, waiting = _gone_off(db), reminders(db)
+    repeats = {r["id"]: r["repeat"] for r in waiting}
+    out = [{"id": i, "text": r["title"], "due": True, "repeat": repeats.get(i),
+            "when": due_text(r["meta"]["due"], tz, None, now)} for i, r in off.items()]
+    rest = [{"id": r["id"], "text": r["text"], "repeat": r["repeat"], "when": due_text(r["due"], tz, r["repeat"], now),
+             "due": bool(r["due"]) and not _timed(r["due"]) and r["due"] <= today}
+            for r in waiting if r["id"] not in off]  # a repeating one comes back once you tick it
+    return out + sorted(rest, key=lambda r: not r["due"])
+
+
+def finish_reminder(db: DB, cfg: Config, reminder_id: int, now: datetime) -> bool:
+    """Tick a reminder. One that went off is done; a repeating one ticked early skips to its next time."""
+    tz = ZoneInfo(cfg.timezone)
+    with _reminder_lock:
+        if item := _gone_off(db).get(reminder_id):
+            db.set_status(item["id"], "done")
+            return True
+        row = next((r for r in reminders(db) if r["id"] == reminder_id), None)
+        if row is None:
+            return False
+        if row["repeat"]:
+            later = next_due(datetime.fromisoformat(row["due"]), row["repeat"], tz, now)
+            db.x("UPDATE reminders SET due=? WHERE id=?", (later.isoformat(), reminder_id))
+        else:
+            db.x("DELETE FROM reminders WHERE id=?", (reminder_id,))
+        return True
 
 
 def describe(due: datetime, tz: ZoneInfo, repeat: str | None, now: datetime) -> str:
@@ -96,9 +161,7 @@ def describe(due: datetime, tz: ZoneInfo, repeat: str | None, now: datetime) -> 
         return f"weekdays at {clock}"
     if repeat == "weekly":
         return f"every {d:%A} at {clock}"
-    days = (d.date() - today).days
-    day = "today" if days == 0 else "tomorrow" if days == 1 else f"{d:%A, %b} {d.day}"
-    return f"{day} at {clock}" + (f", {d.year}" if d.year != today.year else "")
+    return f"{_day(d.date(), today)} at {clock}"
 
 
 def next_due(due: datetime, repeat: str, tz: ZoneInfo, now: datetime) -> datetime:
@@ -113,17 +176,32 @@ def next_due(due: datetime, repeat: str, tz: ZoneInfo, now: datetime) -> datetim
             return local.replace(tzinfo=tz).astimezone(timezone.utc)
 
 
-def add_reminder(db: DB, cfg: Config, text: str, at: str, repeat: str | None, now: datetime) -> str:
+def add_reminder(db: DB, cfg: Config, text: str, at: str | None, repeat: str | None, now: datetime) -> str:
     tz = ZoneInfo(cfg.timezone)
     text = " ".join(str(text or "").split())[:MAX_FACT_CHARS]
-    try:
-        due = datetime.fromisoformat(str(at))
-    except ValueError:
-        return "⚠️ No reminder set: I couldn't work out the time."
-    due = (due if due.tzinfo else due.replace(tzinfo=tz)).astimezone(timezone.utc)
+    at = str(at or "").strip()
     repeat = repeat if repeat in REPEATS else None
     if not text:
         return "⚠️ No reminder set: there was nothing to remind you about."
+    if len(reminders(db)) >= MAX_REMINDERS:
+        return "⚠️ No reminder set: you already have the maximum. Tick some off first."
+    try:
+        day = date.fromisoformat(at) if at and not _timed(at) else None
+        due = datetime.fromisoformat(at) if _timed(at) else None
+    except ValueError:
+        return "⚠️ No reminder set: I couldn't work out the time."
+    if due is None:  # no time, so it only goes on the list
+        if repeat:
+            return "⚠️ No reminder set: a repeating one needs a time."
+        today = now.astimezone(tz).date()
+        if day and day < today:
+            return f"⚠️ No reminder set: {_day(day, today)} has already passed."
+        if day and day > today + timedelta(days=730):
+            return "⚠️ No reminder set: that's more than two years away."
+        db.x("INSERT INTO reminders (ts, due, text, repeat) VALUES (?,?,?,NULL)",
+             (now.isoformat(), day.isoformat() if day else "", text))
+        return f"✓ Added to your reminders{' for ' + _day(day, today) if day else ''}, with no alert: {text}"
+    due = (due if due.tzinfo else due.replace(tzinfo=tz)).astimezone(timezone.utc)
     if repeat == "weekdays" and due.astimezone(tz).weekday() >= 5:
         due = next_due(due, repeat, tz, now)
     if due < now - timedelta(minutes=2):
@@ -132,40 +210,42 @@ def add_reminder(db: DB, cfg: Config, text: str, at: str, repeat: str | None, no
         due = next_due(due, repeat, tz, now)
     if due > now + timedelta(days=730):
         return "⚠️ No reminder set: that's more than two years away."
-    if len(reminders(db)) >= MAX_REMINDERS:
-        return "⚠️ No reminder set: you already have the maximum. Delete some under Memory first."
     db.x("INSERT INTO reminders (ts, due, text, repeat) VALUES (?,?,?,?)",
          (now.isoformat(), due.isoformat(), text, repeat))
     return f"⏰ Reminder set for {describe(due, tz, repeat, now)}: {text}"
 
 
 def fire_due(db: DB, cfg: Config, now: datetime | None = None) -> int:
-    """Push reminders that are due and put each in the Inbox until it's marked done."""
+    """Push reminders whose time has come. Each stays on the list, marked due, until it's ticked."""
     from . import notify
 
     now = now or utcnow()
     tz = ZoneInfo(cfg.timezone)
-    due = db.q("SELECT * FROM reminders WHERE due <= ? ORDER BY due", (now.isoformat(),))
-    for r in due:
-        when = datetime.fromisoformat(r["due"])
-        ext = f"{r['id']}@{r['due']}"
-        # A repeating reminder replaces its last copy instead of piling up.
-        db.x("UPDATE items SET status='gone' WHERE source='reminder' AND status='new' AND external_id LIKE ?",
-             (f"{r['id']}@%",))
-        db.upsert_items([Item("reminder", ext, "reminder", r["text"], "", "", r["due"], {"due": r["due"]})],
-                        now.isoformat())
-        item = db.q("SELECT id FROM items WHERE source='reminder' AND external_id=?", (ext,))[0]
-        db.set_priority(item["id"], "high", "Reminder")
-        # Moved on before sending, so a failed push can't repeat every minute. The Inbox item
-        # stays un-notified in that case and the next poll tries the push again.
-        if r["repeat"]:
-            db.x("UPDATE reminders SET due=? WHERE id=?", (next_due(when, r["repeat"], tz, now).isoformat(), r["id"]))
-        else:
-            db.x("DELETE FROM reminders WHERE id=?", (r["id"],))
-        if notify.send(cfg, db, f"⏰ {r['text']}", "Reminder", priority=4, click="/?tab=inbox",
-                       tags=["alarm_clock"], tag=f"item-{item['id']}"):
-            db.mark_notified([item["id"]])
-    return len(due)
+    went_off = []
+    with _reminder_lock:
+        for r in [r for r in reminders(db) if _timed(r["due"]) and r["due"] <= now.isoformat()]:
+            when = datetime.fromisoformat(r["due"])
+            ext = f"{r['id']}@{r['due']}"
+            # A repeating reminder replaces its last copy instead of piling up.
+            db.x("UPDATE items SET status='gone' WHERE source='reminder' AND status='new' AND external_id LIKE ?",
+                 (f"{r['id']}@%",))
+            db.upsert_items([Item("reminder", ext, "reminder", r["text"], "", "", r["due"], {"due": r["due"]})],
+                            now.isoformat())
+            item = db.q("SELECT id FROM items WHERE source='reminder' AND external_id=?", (ext,))[0]
+            db.set_priority(item["id"], "high", "Reminder")
+            # Moved on before sending, so a failed push can't repeat every minute. The Inbox item
+            # stays un-notified in that case and the next poll tries the push again.
+            if r["repeat"]:
+                db.x("UPDATE reminders SET due=? WHERE id=?",
+                     (next_due(when, r["repeat"], tz, now).isoformat(), r["id"]))
+            else:
+                db.x("DELETE FROM reminders WHERE id=?", (r["id"],))
+            went_off.append((item["id"], r["text"]))
+    for item_id, text in went_off:
+        if notify.send(cfg, db, f"⏰ {text}", "Reminder", priority=4, click="/?tab=inbox",
+                       tags=["alarm_clock"], tag=f"item-{item_id}"):
+            db.mark_notified([item_id])
+    return len(went_off)
 
 
 # ---- mail marked not important ---------------------------------------------------
@@ -250,6 +330,6 @@ def apply(db: DB, cfg: Config, actions: list[dict], asked: str, now: datetime) -
 def context(db: DB, cfg: Config, now: datetime) -> str:
     tz = ZoneInfo(cfg.timezone)
     fs = [f"[{f['id']}] {f['text']}" for f in facts(db)] or ["(none)"]
-    rs = [f"[{r['id']}] {describe(datetime.fromisoformat(r['due']), tz, r['repeat'], now)}: {r['text']}"
+    rs = [f"[{r['id']}] {due_text(r['due'], tz, r['repeat'], now) or 'no time'}: {r['text']}"
           for r in reminders(db)] or ["(none)"]
-    return "Saved facts, in the owner's words ('I' is the owner):\n" + "\n".join(fs) + "\n\nUpcoming reminders:\n" + "\n".join(rs)
+    return "Saved facts, in the owner's words ('I' is the owner):\n" + "\n".join(fs) + "\n\nReminders still to come, or on the list with no time:\n" + "\n".join(rs)
