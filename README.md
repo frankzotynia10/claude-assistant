@@ -244,8 +244,10 @@ and Contents.
 - **Asana:** My Settings → Apps → Developer apps → personal access token. Paste it under
   **Status → Connectors → Asana** and switch it on, or save it as `ASANA_TOKEN` and set
   `sources.asana.enabled: true`.
-- **Discord:** channel settings → Integrations → Webhooks → New Webhook. Save the URL as
-  `DISCORD_WEBHOOK_URL` and set `wow.enabled: true`.
+- **Discord:** channel settings → Integrations → Webhooks → New Webhook. Set `wow.enabled: true`,
+  then paste the URL under **Status → Connectors → Auction house report**, or save it as
+  `DISCORD_WEBHOOK_URL`. A private channel keeps the reports to yourself. If Discord can't be reached,
+  the report goes to the Reports tab.
 
 ### 7. Phone app and push notifications
 
@@ -311,6 +313,7 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 | PUT, DELETE | `/api/connectors/{id}` | Change one (`enabled`, `name`, `settings`, `link`, `token`, or `forget_token` to go back to the one in `.env`), or remove one you added |
 | POST | `/api/connectors/{id}/test` | Try it, with unsaved changes if given |
 | POST | `/api/connectors/{id}/address` | Replace a private address |
+| PUT | `/api/discord` | Choose the Discord channel for the auction house report: `{"webhook"}`, empty to forget it |
 | POST | `/api/in/{key}` | [Send an item in](#private-addresses) |
 | POST | `/api/poll` | Check all sources now |
 | GET | `/api/status` | Source health and Claude usage |

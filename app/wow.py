@@ -250,10 +250,13 @@ def run_report(cfg: Config, db: DB, when: str | None = None) -> dict:
         from zoneinfo import ZoneInfo
         when = "morning" if datetime.now(ZoneInfo(cfg.timezone)).hour < 12 else "evening"
     m = fetch(cfg.wow)
-    if cfg.wow.deliver == "discord" and discord.webhook():
-        discord.post(embed(m, cfg.wow, when), image="murloc.webp")
-        log.info("AH %s report posted to Discord", when)
-        return {"discord": True}
+    if discord.wanted(cfg.wow.deliver):
+        try:
+            discord.post(embed(m, cfg.wow, when), image="murloc.webp")
+            log.info("AH %s report posted to Discord", when)
+            return {"discord": True}
+        except Exception as e:  # the channel or webhook is gone: keep the report in the app
+            log.warning("posting to Discord failed (%s); using Reports", type(e).__name__)
     title, content, summary = render(m, cfg.wow, when)
     rid = db.add_report("WoW auction house", title, content)
     notify.send(cfg, db, title, summary, priority=3, click=f"/?tab=brief&report={rid}",

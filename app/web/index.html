@@ -852,9 +852,32 @@ function addForm(t, done) {
     inputs.map(i => i.node), el("div", { class: "btns", style: "margin-top:16px" }, add, el("button", { class: "btn", on: { click: done } }, "Cancel")), say);
 }
 
+function discordCard(d) {  // where the auction house report goes
+  const input = fieldInput({ key: "webhook", label: "Discord webhook", kind: "text", value: "", secret: true,
+    placeholder: d.saved ? "Saved. Paste a new one to replace it" : "Paste the webhook address",
+    hint: "In Discord: channel settings → Integrations → Webhooks. It's kept on your server and not shown again." });
+  const say = el("div", { class: "say" });
+  const put = async (btn, webhook, text) => {
+    btn.disabled = true; busy(true); say.textContent = "";
+    try {
+      const now = await api("/api/discord", { method: "PUT", body: JSON.stringify({ webhook }) });
+      card.replaceWith(discordCard(now)); document.querySelector("#discord .say").textContent = text; document.querySelector("#discord .say").className = "say good";
+    } catch (e) { say.textContent = e.message; say.className = "say bad"; btn.disabled = false; }
+    busy(false);
+  };
+  const save = el("button", { class: "btn accent" }, "Save");
+  save.onclick = () => input.get() ? put(save, input.get(), "Saved. There's a hello message in that channel.") : (say.textContent = "Paste a webhook first.");
+  const stop = d.saved ? el("button", { class: "btn" }, "Forget it") : null;
+  if (stop) stop.onclick = () => confirm("Forget the saved webhook?") && put(stop, "", "Forgotten.");
+  const card = el("div", { class: "card", id: "discord" },
+    el("div", { class: "note", style: "margin-top:0" }, d.on ? "Goes to your Discord channel." : "Goes to the Reports tab. Add a webhook to send it to a Discord channel instead."),
+    input.node, el("div", { class: "btns", style: "margin-top:16px" }, save, stop), say);
+  return card;
+}
+
 async function renderConnectors() {
   $sub.textContent = "Where your items come from. Tap one to change it.";
-  const { connectors, types, behind_access } = await api("/api/connectors");
+  const { connectors, types, behind_access, discord } = await api("/api/connectors");
   const list = (rows) => el("div", { class: "rows" }, rows.map(c => connectorRow(c, behind_access)));
   const mine = connectors.filter(c => !c.builtin);
   const adder = el("div");
@@ -867,7 +890,8 @@ async function renderConnectors() {
   pick();
   show(el("div", { class: "section" }, "Built in"), list(connectors.filter(c => c.builtin)),
     mine.length ? [el("div", { class: "section" }, "Added by you", el("b", {}, mine.length)), list(mine)] : null,
-    el("div", { class: "section" }, "Add a connector"), adder);
+    el("div", { class: "section" }, "Add a connector"), adder,
+    discord ? [el("div", { class: "section" }, "Auction house report"), discordCard(discord)] : null);
 }
 
 // ---- notifications (web push) ----

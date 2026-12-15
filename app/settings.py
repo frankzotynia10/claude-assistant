@@ -31,6 +31,11 @@ def secret(name: str) -> str:
     return _tokens.get(name) or os.environ.get(name, "")
 
 
+def on_page(name: str) -> bool:
+    """Was this one saved in the app?"""
+    return bool(_tokens.get(name))
+
+
 @contextmanager
 def trying(tokens: dict[str, str]):
     mark = _trying.set(tokens)

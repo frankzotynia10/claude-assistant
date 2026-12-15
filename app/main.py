@@ -351,7 +351,17 @@ def _connector(fn, *args):
 @app.get("/api/connectors", dependencies=[Depends(auth)])
 def list_connectors():
     return {"connectors": connectors.all(), "types": connectors.types(),
-            "behind_access": access.enabled(cfg.cloudflare_access)}
+            "behind_access": access.enabled(cfg.cloudflare_access), "discord": connectors.discord()}
+
+
+class DiscordBody(BaseModel):
+    webhook: str = Field(default="", max_length=500)  # empty = forget the saved one
+
+
+@app.put("/api/discord", dependencies=[Depends(auth)])
+def set_discord(body: DiscordBody):
+    """Choose the Discord channel for the auction house report."""
+    return _connector(connectors.set_discord, body.webhook)
 
 
 @app.post("/api/connectors", dependencies=[Depends(auth)])

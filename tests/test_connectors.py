@@ -1,6 +1,7 @@
 import json
 import logging
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -235,3 +236,32 @@ def test_same_event_on_two_calendars_is_not_a_clash():
         "start": "2026-12-15T15:00:00+00:00", "end": "2026-12-15T16:00:00+00:00"}}
     assert find_conflicts([ev(1, "google_calendar", "Recital"), ev(2, "c_1", "recital")]) == {}
     assert set(find_conflicts([ev(1, "google_calendar", "Recital"), ev(2, "c_1", "Dentist")])) == {1, 2}
+
+
+def test_discord_webhook_from_the_page(client, monkeypatch):
+    import app.main as m
+    from app import discord, wow
+    monkeypatch.delenv("DISCORD_WEBHOOK_URL", raising=False)
+    posts, answer = [], [204]
+    monkeypatch.setattr(discord.httpx, "post", lambda url, **kw: posts.append(url) or SimpleNamespace(status_code=answer[0]))
+    assert client.get("/api/connectors", headers=H).json()["discord"] is None  # the report is off
+    m.cfg.wow.enabled, m.cfg.wow.deliver = True, "app"
+    hook = "https://discord.com/api/webhooks/123/made-up_key"
+    put = lambda url: client.put("/api/discord", json={"webhook": url}, headers=H)
+    assert client.put("/api/discord", json={"webhook": hook}).status_code == 401
+    assert put("https://evil.example/api/webhooks/123/x").status_code == 400 and posts == []
+    answer[0] = 404
+    r = put(hook)
+    assert r.status_code == 400 and "made-up" not in r.text
+    assert client.get("/api/connectors", headers=H).json()["discord"] == {"on": False, "saved": False}
+    answer[0] = 204
+    assert put(hook).json() == {"on": True, "saved": True}  # wins over deliver: app
+    assert "made-up" not in client.get("/api/connectors", headers=H).text
+
+    monkeypatch.setattr(wow, "fetch", lambda c: None)
+    monkeypatch.setattr(wow, "embed", lambda *a: {"title": "x"})
+    monkeypatch.setattr(wow, "render", lambda *a: ("AH", "text", "summary"))
+    assert client.post("/api/wow/report", headers=H).json() == {"discord": True} and posts[-1] == hook
+    answer[0] = 404  # the channel was deleted: the report isn't lost
+    assert "id" in client.post("/api/wow/report", headers=H).json()
+    assert put("").json() == {"on": False, "saved": False}

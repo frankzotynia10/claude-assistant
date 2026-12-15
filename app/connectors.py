@@ -17,6 +17,7 @@ from urllib.parse import urlsplit
 import httpx
 from pydantic import ValidationError
 
+from . import discord
 from .assistant import Assistant
 from .config import Config, CustomConnector
 from .db import DB, utcnow
@@ -349,6 +350,28 @@ class Connectors:
             data["custom"] = [c for c in data["custom"] if c["id"] != cid]
             self._apply(data, self._config(data))
             self.db.forget_source(cid)
+
+    def discord(self) -> dict | None:
+        """Where the auction house report goes, if it's on."""
+        if not self.cfg.wow.enabled:
+            return None
+        return {"on": discord.wanted(self.cfg.wow.deliver), "saved": bool(self.store.data["tokens"].get(discord.NAME))}
+
+    def set_discord(self, url: str) -> dict | None:
+        """Send reports to this webhook's channel, or with "" go back to what config.yaml says."""
+        url = url.strip()
+        with self.lock:
+            data = copy.deepcopy(self.store.data)
+            if url:
+                try:
+                    discord.check(url)
+                except ValueError as e:
+                    raise ConnectorError(str(e)) from None
+                data["tokens"][discord.NAME] = url
+            else:
+                data["tokens"].pop(discord.NAME, None)
+            self.store.save(data)
+            return self.discord()
 
     def _apply(self, data: dict, cfg: Config) -> None:
         self.store.save(data)
