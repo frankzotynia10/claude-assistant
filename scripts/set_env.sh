@@ -42,6 +42,7 @@ ask ASANA_TOKEN "personal access token (optional)" 1
 ask MS_CLIENT_ID "Entra app (client) ID" 0
 ask MS_TENANT "common, consumers, organizations or tenant id" 0
 [ -n "$(current MS_TENANT)" ] || set_var MS_TENANT common
+ask DISCORD_WEBHOOK_URL "channel webhook for the auction house report (optional)" 1
 ask NTFY_TOKEN "only for a protected ntfy topic (optional)" 1
 
 echo

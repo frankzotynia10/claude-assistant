@@ -1,115 +1,228 @@
-# Claude Assistant: a cheaper, Duet-style assistant
+# Claude Assistant
 
-It watches Gmail, Google Calendar, Outlook mail and calendar, GitHub PRs and Asana, and messages you
-when something needs you. It also writes a morning brief, answers questions about your day, and
-suggests fixes for failing CI.
+A personal assistant you host yourself. It watches your email, calendars, pull requests and Asana,
+shows only what needs you, and pushes the urgent ones to your phone. You can ask it about your day,
+have it remember things, and set reminders in plain English.
 
-**Why it's cheaper than Duet:** plain code does all the watching. Claude only sees the few items
-the rules can't settle:
+It runs as one small Docker container, uses your existing Claude subscription, and installs on an
+iPhone as a home-screen app.
 
-| Work | Who does it | Cost |
+<p align="center">
+  <img src="docs/inbox.jpg" width="250" alt="Inbox: items grouped by what needs you">
+  <img src="docs/ask.jpg" width="250" alt="Ask: questions and reminders in a chat">
+  <img src="docs/memory.jpg" width="250" alt="Memory: saved facts, reminders and mail marked not important">
+</p>
+<p align="center"><sub>Sample data</sub></p>
+
+**Contents:** [What it does](#what-it-does) · [How it stays cheap](#how-it-stays-cheap) ·
+[Safety](#safety) · [Setup](#setup) · [Configuration](#configuration) · [API](#api) ·
+[Development](#development)
+
+## What it does
+
+### Inbox
+
+Everything that needs you, sorted into **Needs you** and **Worth a look**. The "Everything" view adds
+low-priority items. New "Needs you" items are pushed to your phone.
+
+- Tap an item to expand it, tick the box when it's done, or swipe left to dismiss it.
+- Pull down to check all sources right away.
+
+| Source | What shows up |
+|---|---|
+| **Gmail, Outlook mail** | Mail that needs a reply or action. Newsletters, sign-in alerts, codes and receipts are filtered out. |
+| **Google Calendar, Outlook calendar** | Upcoming events, clashes across all calendars, and invites waiting for a reply. Can be limited to the meetings you care about. |
+| **GitHub** | Open pull requests that involve you, with failing checks and review requests first. |
+| **Asana** | Factory acceptance tests due this week: project, day and who runs each one. |
+
+**It learns what you ignore.** Tap **Not important** on an email and the sorter uses it as an example
+from then on. Automated senders marked twice are skipped automatically. People never are.
+
+**Pull requests** can be merged from the app. It re-checks first and refuses
+drafts, conflicts, and checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to
+explain why and propose a patch.
+
+### Ask and Memory
+
+Chat about your day, with follow-up questions:
+
+> **Which emails need a reply?** … **And which of those is most urgent?**
+>
+> **Remember that Dana is my manager**
+>
+> **Remind me every weekday at 8:30 to check the test list** … **Actually make it 9**
+
+- **Facts** you ask it to remember are used in every answer and when sorting mail.
+- **Reminders** can be one-off, daily, weekdays or weekly. They arrive as a push and stay in the Inbox
+  until you mark them done.
+- The **Memory** page lists everything it has saved, with a button to remove each one.
+
+### Reports
+
+A place for scheduled jobs to deliver longer write-ups. Anything that can make an HTTP request can
+post one (see [API](#api)), and your phone gets a push. Pull requests named in a report get a merge
+button below it.
+
+### Auction house report (optional, for fun)
+
+A twice-daily World of Warcraft: Forever report posted to Discord: what to buy and resell, which of
+your own goods are selling high, and what's worth crafting. Prices come from
+[Umbral Market](https://umbralmarket.com/forever).
+
+## How it stays cheap
+
+Plain code does all the watching. Claude only sees what the rules can't settle.
+
+| Work | Who does it | Claude use |
 |---|---|---|
-| Checking sources every 20 min | Python and each service's API | no tokens |
-| VIPs, newsletters, calendar conflicts, failing CI, due dates | Rules | no tokens |
-| Emails the rules can't judge | Haiku, up to 25 per call | small |
-| Morning brief | Sonnet, one call a day (or a plain digest, `brief_use_llm: false`) | small |
-| PR fix suggestion, Ask tab | Sonnet / Haiku, only when you tap | on demand |
+| Checking sources every 20 minutes | Python and each service's API | none |
+| VIPs, newsletters, calendar clashes, failing checks, reminders | Rules | none |
+| Emails the rules can't judge | Haiku, up to 25 per call, once per email | small |
+| Ask | Haiku | when you ask |
+| PR fix suggestions | Sonnet | when you tap |
+| Morning brief (off by default) | Sonnet | one call a day |
 
-Every Claude call runs with no tools, no MCP servers and a short system prompt. There's a hard daily
-cap (`daily_call_limit`), and the Status tab shows calls and tokens. Claude never sends, replies or
-changes anything: every source uses read-only access.
+A daily cap (`daily_call_limit`) stops all Claude calls once reached, and the **Status** tab shows
+calls and tokens used.
 
-## Setup on Unraid
+## Safety
 
-### 1. Get the image and configure
+- **Claude can't act on its own.** Every call runs with no tools and no outside connections: text in,
+  text out.
+- **Mail and calendars are read-only.** The app never sends, replies, or changes events.
+- **Only your own words can save a fact or set a reminder.** An email that says "remember this" is
+  ignored, and the app writes each confirmation itself after the change is made.
+- **Merging is always your tap,** with a confirmation first.
+- **Your data stays on your server,** in one SQLite file. Claude is sent the text it needs to sort
+  mail, answer a question or suggest a fix.
+- **Every API call needs your token.** The app can also require
+  [Cloudflare Access](#7-phone-app-and-push-notifications) for anything arriving from the internet.
+
+## Setup
+
+These steps use Unraid paths. Any Docker host works with different folders.
+
+### 1. Start the container
 
 GitHub Actions tests and builds the image on every push to `main` and publishes it to
-`ghcr.io/frankzotynia10/claude-assistant` (public, so pulling needs no login). Nothing is built on
-the server. The server only needs `docker-compose.yml`, `.env` and the data folder:
+`ghcr.io/frankzotynia10/claude-assistant`. Nothing is built on the server.
 
 ```sh
-mkdir -p /mnt/user/appdata/claude-assistant
-# put docker-compose.yml and scripts/set_env.sh in a folder, e.g. /mnt/user/appdata/claude-assistant-deploy
-cp config.example.yaml /mnt/user/appdata/claude-assistant/config.yaml   # then edit it
-./set_env.sh                                                             # prompts for secrets, writes .env
+mkdir -p /mnt/user/appdata/claude-assistant /mnt/user/appdata/claude-assistant-deploy
+cd /mnt/user/appdata/claude-assistant-deploy
+# copy docker-compose.yml, config.example.yaml and scripts/set_env.sh here, then:
+cp config.example.yaml /mnt/user/appdata/claude-assistant/config.yaml   # edit this
+bash set_env.sh                                                          # asks for secrets, writes .env
 chown -R 99:100 /mnt/user/appdata/claude-assistant
 docker compose pull && docker compose up -d
 ```
 
-To update later: `docker compose pull && docker compose up -d`.
+To update later, run the last line again.
 
-### 2. Claude (your subscription)
+### 2. Claude
 
-On any PC where you're signed in to Claude Code, run `claude setup-token` and put the token in
-`.env` as `CLAUDE_CODE_OAUTH_TOKEN`. Calls count against your plan's limits, so keep
-`daily_call_limit` modest until you see what it uses.
+On a computer where you're signed in to Claude Code, run `claude setup-token` and save the result as
+`CLAUDE_CODE_OAUTH_TOKEN`. Calls count against your plan's limits, so start with a modest
+`daily_call_limit`.
 
 ### 3. Google (Gmail and Calendar)
 
-1. In [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the
+1. In the [Google Cloud Console](https://console.cloud.google.com/), create a project and enable the
    **Gmail API** and **Google Calendar API**.
-2. Under **OAuth consent screen**, choose External, add yourself as a test user, then **Publish app**
-   (status "In production"). If you leave it in Testing, Google expires the sign-in every 7 days.
-   You'll get an "unverified app" warning when you sign in. That's expected for your own app.
-3. **Credentials → Create credentials → OAuth client ID → Desktop app**, and download the JSON.
-4. On your PC: `pip install google-auth-oauthlib` then
+2. Under **OAuth consent screen**, choose External, add yourself as a test user, then **Publish app**.
+   In Testing, Google expires the sign-in every 7 days. You'll see an "unverified app" warning when
+   you sign in, which is expected for your own app.
+3. Go to **Credentials → Create credentials → OAuth client ID → Desktop app** and download the JSON.
+4. On your computer, in a copy of this repo: `pip install google-auth-oauthlib`, then
    `python -m scripts.auth_google path\to\client_secret.json`.
 5. Copy the `data\google_token.json` it creates into `/mnt/user/appdata/claude-assistant/`.
 
 ### 4. Microsoft (Outlook mail and calendar)
 
-1. In the [Entra admin center](https://entra.microsoft.com/) → App registrations → New registration.
-   Supported accounts: "any organizational directory and personal Microsoft accounts".
+1. In the [Entra admin center](https://entra.microsoft.com/), go to **App registrations → New
+   registration** and allow any organizational directory and personal Microsoft accounts.
 2. Under **Authentication**, turn on **Allow public client flows**.
-3. Under **API permissions**, add Microsoft Graph delegated permissions `Mail.Read` and `Calendars.Read`.
-4. Put the Application (client) ID in `.env` as `MS_CLIENT_ID`, restart, then run
+3. Under **API permissions**, add the Microsoft Graph delegated permissions `Mail.Read` and
+   `Calendars.Read`.
+4. Save the Application (client) ID as `MS_CLIENT_ID`, restart, then run
    `docker exec -it claude-assistant python -m scripts.auth_microsoft` and follow the link.
 
-A work Microsoft 365 account may block apps that its admin hasn't approved. If sign-in says admin
-approval is required, that account needs your IT admin, or leave Outlook off.
+**If your workplace blocks app registrations,** leave both Outlook sources off and have something that
+can already read the mailbox post to `/api/relay/outlook` instead. A scheduled Claude task with the
+Microsoft 365 connector works. Check that your workplace allows it.
 
-### 5. GitHub and Asana
+### 5. GitHub
 
-- GitHub: create a [fine-grained token](https://github.com/settings/personal-access-tokens) with
-  read-only Pull requests, Commit statuses, Actions, Contents and Metadata access on your repos.
-  Put it in `.env` as `GITHUB_TOKEN`.
-- Asana: My Settings → Apps → Developer apps → personal access token → `ASANA_TOKEN`. Then set
-  `asana.enabled: true`.
+Create a [fine-grained token](https://github.com/settings/personal-access-tokens) with read access to
+Pull requests, Commit statuses, Actions, Contents and Metadata, and save it as `GITHUB_TOKEN`. To use
+the Merge button, give it write access to Pull requests and Contents.
 
-### 6. Phone: a home-screen app with push notifications
+### 6. Asana and Discord (optional)
 
-The web page installs as a home-screen app, and on iOS 16.4+ it gets real push notifications. No
-Apple developer account or ntfy app is needed. It needs an **HTTPS** address:
+- **Asana:** My Settings → Apps → Developer apps → personal access token. Save it as `ASANA_TOKEN` and
+  set `sources.asana.enabled: true`.
+- **Discord:** channel settings → Integrations → Webhooks → New Webhook. Save the URL as
+  `DISCORD_WEBHOOK_URL` and set `wow.enabled: true`.
 
-1. Put the service behind a reverse proxy with a real certificate, e.g. a Nginx Proxy Manager proxy
-   host `assistant.example.com` → `http://<server>:8787` with a Let's Encrypt cert and Force SSL.
-   Every `/api` call needs the `API_TOKEN`, and the API docs pages are turned off.
-2. Set `notify.public_url` in config to that address (it's also the contact Apple's push service sees).
-3. On the iPhone, open the address in Safari → Share → **Add to Home Screen**, then open **Assistant**
-   from the Home Screen, enter your `API_TOKEN`, and on the **Status** tab tap **Enable notifications**.
+### 7. Phone app and push notifications
 
-**Recommended: Cloudflare Access.** Proxy the hostname through Cloudflare, add a self-hosted Access
-app that allows only your email, and set Cloudflare SSL to *Full (strict)* for that hostname. Then
-fill in `cloudflare_access` in config so the app rejects anything that skipped Cloudflare.
+This needs iOS 16.4 or later and an **HTTPS** address.
 
-ntfy keeps working alongside if `ntfy_topic` is set; clear it to use push only.
+1. Put the app behind a reverse proxy with a real certificate, for example
+   `assistant.example.com` → `http://<server>:8787`.
+2. Set `notify.public_url` to that address.
+3. On the iPhone, open it in Safari and choose **Share → Add to Home Screen**.
+4. Open **Assistant** from the Home Screen, enter your `API_TOKEN`, then turn on **Notifications** in
+   the **Status** tab.
 
-## API (for the future iOS app)
+**Recommended: Cloudflare Access.** Proxy the address through Cloudflare, add an Access app that allows
+only your email, and set SSL to *Full (strict)*. Then fill in `cloudflare_access` so the app rejects
+proxied requests that skipped Cloudflare.
 
-Every request except `/api/health` needs `Authorization: Bearer <API_TOKEN>`.
+## Configuration
 
-| Method | Path | |
+Settings live in `/data/config.yaml`. [`config.example.yaml`](config.example.yaml) lists the ones
+you're likely to change, with comments. Restart the container after editing it.
+
+| Setting | What it does |
+|---|---|
+| `about_me` | A sentence or two that helps Claude judge your mail |
+| `poll_minutes` | How often sources are checked |
+| `llm.daily_call_limit` | Most Claude calls per day |
+| `rules.vip_senders`, `rules.ignore_senders` | Always or never show mail from these |
+| `rules.ignore_event_titles` | Calendar events to hide, such as lunch |
+| `sources.gmail.actionable_only` | Hide mail that's only "maybe useful later" |
+| `sources.outlook_calendar.only_if` | Show only meetings matching a title, your name, or that you organize |
+| `brief_enabled` | Turn on a morning brief by push |
+
+Secrets go in `.env`, never in the config file. See [`.env.example`](.env.example). After changing
+`.env`, run `docker compose up -d`.
+
+## API
+
+Every `/api` request except `/api/health` needs `Authorization: Bearer <API_TOKEN>`.
+
+| Method | Path | What it does |
 |---|---|---|
-| GET | `/api/items?min_priority=normal&status=new` | inbox |
-| POST | `/api/items/{id}/status` `{"status": "done"\|"dismissed"\|"new"}` | |
-| POST | `/api/items/{id}/suggest-fix` | PRs with failing CI |
-| GET | `/api/items/{id}/suggestions` | |
-| GET | `/api/brief/latest` · POST `/api/brief/run` | |
-| POST | `/api/ask` `{"question": "..."}` | |
-| POST | `/api/poll` | check sources now |
-| GET | `/api/status` | sources, Claude usage |
+| GET | `/api/items?min_priority=normal&status=new` | List items |
+| POST | `/api/items/{id}/status` | Set `{"status": "done"}`, `"dismissed"` or `"new"` |
+| POST | `/api/items/{id}/not-important` | Hide an email and teach the sorter |
+| POST | `/api/items/{id}/merge` | Merge a pull request |
+| POST | `/api/items/{id}/suggest-fix` | Suggest a fix for failing checks |
+| GET | `/api/items/{id}/suggestions` | Earlier fix suggestions |
+| POST | `/api/ask` | `{"question": "...", "history": [{"me": true, "text": "..."}]}` |
+| GET | `/api/memory` | Facts, reminders and mail marked not important |
+| DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` |
+| GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |
+| POST | `/api/relay/outlook` | Deliver Outlook mail and events from elsewhere |
+| POST | `/api/wow/report` | Run the auction house report now |
+| GET, POST | `/api/brief/latest`, `/api/brief/run` | Read or write the brief |
+| POST | `/api/poll` | Check all sources now |
+| GET | `/api/status` | Source health and Claude usage |
 
-## Develop locally
+`/api/push/*` is used by the web app to manage notifications.
+
+## Development
 
 ```powershell
 python -m venv .venv; .venv\Scripts\pip install -r requirements.txt pytest
@@ -117,9 +230,19 @@ python -m venv .venv; .venv\Scripts\pip install -r requirements.txt pytest
 $env:DATA_DIR="data"; $env:API_TOKEN="dev"; .venv\Scripts\uvicorn app.main:app --port 8787
 ```
 
-## Not yet
+| Path | What's there |
+|---|---|
+| `app/main.py` | API and schedule |
+| `app/assistant.py` | Ties sources, sorting, alerts and Claude together |
+| `app/sources/` | One file per service. Add a new source here |
+| `app/triage.py` | The rules, and the prompt for mail they can't settle |
+| `app/memory.py` | Facts, reminders, and learning from "Not important" |
+| `app/llm.py` | Runs Claude, enforces the daily cap and records usage |
+| `app/notify.py`, `app/push.py` | Phone notifications |
+| `app/wow.py`, `app/discord.py` | Auction house report |
+| `app/web/index.html` | The whole web app, with no build step |
 
-- Native iOS app: the API above is ready for it. It needs the Mac. Without a paid developer
-  account, builds expire every 7 days.
-- Fitness planning: the fitness database is a claude.ai connector, which this service can't reach
-  yet. It needs a direct API or database address.
+Every push to `main` runs the tests, builds the image and, if a deploy secret is set, tells the server
+to pull it. If the tests fail, nothing ships.
+
+This repo is public: use made-up names in tests, examples and screenshots.

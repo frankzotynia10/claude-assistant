@@ -2,6 +2,7 @@
 
 timezone: America/New_York
 poll_minutes: 20            # how often sources are checked; checking costs no Claude tokens
+brief_enabled: false        # true = a morning brief by push (one Claude call a day)
 brief_time: "07:00"
 calendar_lookahead_hours: 36
 
@@ -10,8 +11,8 @@ about_me: >
   Software engineer. Care about mail from my manager, clients, family, bills and travel.
 
 llm:
-  triage_model: haiku       # sorts unclear emails, ~25 per call
-  brief_model: sonnet       # one call per morning
+  triage_model: haiku       # sorts unclear emails, 25 per call
+  brief_model: sonnet       # only if brief_enabled
   fix_model: sonnet         # only when you tap "Suggest fix"
   ask_model: haiku          # the Ask tab
   daily_call_limit: 40      # hard stop for the day
@@ -26,12 +27,14 @@ rules:
   vip_senders: []           # parts of addresses or domains: ["boss@work.com", "@school.org"]
   ignore_senders: []
   ignore_newsletters: true
+  ignore_event_titles: []   # calendar events to hide, whole title: ["lunch"]
   low_priority_pr_authors: ["dependabot[bot]", "renovate[bot]"]
 
 sources:
   gmail:
     enabled: true
     query: "in:inbox newer_than:2d"
+    actionable_only: false  # true = hide mail Claude rates low
   google_calendar:
     enabled: true
     calendar_ids: [primary]
@@ -40,12 +43,28 @@ sources:
     days_back: 2
   outlook_calendar:
     enabled: true
+    # Optional: show only meetings that match at least one of these. Leave out to see them all.
+    # only_if:
+    #   title_contains: ["tech call"]
+    #   organizer: true                  # meetings you organize
+    #   description_mentions: ["Alex"]   # whole words, e.g. your name
   github:
     enabled: true
     repos: []               # empty = every open PR that involves you
-  asana:
+  asana:                    # factory acceptance tests due this week
     enabled: false
     workspace_gid: ""       # empty = your first workspace
+
+# Optional: World of Warcraft: Forever auction house report, prices from umbralmarket.com.
+wow:
+  enabled: false
+  region: us
+  realm_set: B              # A PvP, B PvE, D Roleplay, E Roleplay PvP
+  faction: alliance
+  professions: [alchemy]
+  report_times: ["06:00", "20:00"]
+  max_hold_gold: 300        # most gold to suggest putting into one item
+  deliver: discord          # needs DISCORD_WEBHOOK_URL in .env; otherwise it goes to Reports
 
 # Optional: Cloudflare Access in front of the public address. With both set, requests that arrive
 # through a reverse proxy must carry a valid Access token, so nobody can skip Access by connecting

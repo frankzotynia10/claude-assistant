@@ -111,7 +111,7 @@ def test_work_meeting_filter():
     from app.config import EventFilter
     c = cfg()
     c.sources.outlook_calendar.only_if = EventFilter(
-        title_contains=["tech call", "on your network"], organizer=True, description_mentions=["Frank", "Zotynia"])
+        title_contains=["tech call", "on your network"], organizer=True, description_mentions=["Alex", "Example"])
 
     def meeting(title, **meta):
         it = ev(1, "2026-12-15T15:00:00+00:00", "2026-12-15T16:00:00+00:00", **meta)
@@ -122,8 +122,8 @@ def test_work_meeting_filter():
     assert meeting("Site tech-call") == "normal"
     assert meeting("Example Co On Your Network call #2") == "normal"
     assert meeting("Weekly sync", organizer=True) == "normal"
-    assert meeting("Site check-in", notes="Agenda: Frank to walk through the upgrade.") == "normal"
-    assert meeting("Site check-in", notes="Frankly, nothing new.") == "ignore"  # whole words only
+    assert meeting("Site check-in", notes="Agenda: Alex to walk through the upgrade.") == "normal"
+    assert meeting("Site check-in", notes="Alexandria site, nothing new.") == "ignore"  # whole words only
     assert meeting("External Issues Review") == "ignore"
     assert meeting("Techcall-ish thing") == "ignore"
     # Other calendars and unset filters are untouched
