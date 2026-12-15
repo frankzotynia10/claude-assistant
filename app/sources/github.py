@@ -111,3 +111,47 @@ def fix_context(meta: dict, max_diff: int = 40_000, log_lines: int = 150) -> str
             tail = "\n".join(text.splitlines()[-log_lines:])
             parts.append(f"### Failing check: {name} (last {log_lines} log lines)\n{tail}")
     return "\n\n".join(parts) + f"\n\n### PR diff\n{diff}"
+
+
+class MergeError(Exception):
+    """The pull request can't be merged right now; the message says why."""
+
+
+def merge_pr(meta: dict) -> dict:
+    """Merge an open pull request, but only if it is ready: not a draft, CI not failing or
+    pending, and GitHub reports it mergeable. Uses the repo's preferred method (squash first)."""
+    import time
+
+    repo, n = meta["repo"], meta["number"]
+    with _client() as gh:
+        pr = _json(gh.get(f"/repos/{repo}/pulls/{n}"))
+        if pr["state"] != "open":
+            raise MergeError("This pull request is already closed or merged.")
+        if pr.get("draft"):
+            raise MergeError("This pull request is still a draft.")
+        for _ in range(3):  # GitHub computes mergeability in the background
+            if pr.get("mergeable") is not None:
+                break
+            time.sleep(2)
+            pr = _json(gh.get(f"/repos/{repo}/pulls/{n}"))
+        if pr.get("mergeable") is False:
+            raise MergeError("GitHub says it has conflicts. Dependabot usually rebases it within minutes.")
+        if pr.get("mergeable") is None:
+            raise MergeError("GitHub hasn't finished checking it can merge. Try again in a minute.")
+        checks, failing = GitHubSource._checks(gh, repo, pr["head"]["sha"])
+        if checks == "failing":
+            raise MergeError("CI is failing: " + ", ".join(name for _, name in failing[:3]))
+        if checks == "pending":
+            raise MergeError("CI is still running. Try again when it finishes.")
+        r = _json(gh.get(f"/repos/{repo}"))
+        method = ("squash" if r.get("allow_squash_merge", True)
+                  else "merge" if r.get("allow_merge_commit", True) else "rebase")
+        resp = gh.put(f"/repos/{repo}/pulls/{n}/merge",
+                      json={"sha": pr["head"]["sha"], "merge_method": method})
+        if resp.status_code == 403:
+            raise MergeError("The GitHub token isn't allowed to merge here. It needs "
+                             "Pull requests and Contents: Read and write on this repo.")
+        if resp.status_code in (405, 409, 422):
+            raise MergeError("GitHub refused: " + str(resp.json().get("message", resp.text))[:200])
+        resp.raise_for_status()
+        return {"merged": True, "method": method, "sha": resp.json().get("sha", "")}

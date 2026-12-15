@@ -150,6 +150,28 @@ def suggest_fix(item_id: int):
         raise _llm_http_error(e)
 
 
+@app.post("/api/items/{item_id}/merge", dependencies=[Depends(auth)])
+def merge(item_id: int):
+    """Merge a pull request the assistant is tracking (an open PR item), then mark it done."""
+    from .sources.github import MergeError, merge_pr
+
+    item = db.get_item(item_id)
+    if not item or item["kind"] != "pr" or item["source"] != "github":
+        raise HTTPException(404, "No such pull request.")
+    if item["status"] != "new":
+        raise HTTPException(400, "This pull request is no longer open in the assistant.")
+    try:
+        result = merge_pr(item["meta"])
+    except MergeError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # GitHub down, token missing
+        log.warning("merge of %s failed: %s", item["external_id"], e)
+        raise HTTPException(502, f"Could not reach GitHub: {e}")
+    db.set_status(item_id, "done")
+    log.info("merged %s by %s", item["external_id"], result["method"])
+    return result
+
+
 @app.get("/api/items/{item_id}/suggestions", dependencies=[Depends(auth)])
 def suggestions(item_id: int):
     return db.q("SELECT * FROM suggestions WHERE item_id=? ORDER BY ts DESC", (item_id,))

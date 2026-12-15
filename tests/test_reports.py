@@ -79,3 +79,40 @@ def test_outlook_relay(client, monkeypatch):
 
     assert client.post("/api/relay/outlook", json={"emails": [MAIL]}).status_code == 401
     assert client.post("/api/relay/outlook", headers=H, json={"emails": [{"id": "x"}]}).status_code == 422
+
+
+def _pr_item(db, status="new"):
+    from app.db import utcnow
+    from app.sources.base import Item
+    db.upsert_items([Item(source="github", external_id="me/app#70", kind="pr", title="me/app#70: bump x",
+                          meta={"repo": "me/app", "number": 70, "checks": "passing"})], utcnow().isoformat())
+    iid = db.q("SELECT id FROM items WHERE external_id='me/app#70'")[0]["id"]
+    db.set_status(iid, status)
+    return iid
+
+
+def test_merge_pr(client, monkeypatch):
+    from app.main import db
+    from app.sources import github
+    calls = []
+    monkeypatch.setattr(github, "merge_pr", lambda meta: calls.append(meta["number"]) or {"merged": True, "method": "squash", "sha": "abc"})
+    iid = _pr_item(db)
+    r = client.post(f"/api/items/{iid}/merge", headers=H)
+    assert r.status_code == 200 and r.json()["method"] == "squash" and calls == [70]
+    assert db.get_item(iid)["status"] == "done"
+    assert client.post(f"/api/items/{iid}/merge", headers=H).status_code == 400  # no longer open
+    assert client.post(f"/api/items/{iid}/merge").status_code == 401
+
+
+def test_merge_refusal_is_explained(client, monkeypatch):
+    from app.main import db
+    from app.sources import github
+
+    def refuse(meta):
+        raise github.MergeError("CI is still running. Try again when it finishes.")
+    monkeypatch.setattr(github, "merge_pr", refuse)
+    iid = _pr_item(db)
+    r = client.post(f"/api/items/{iid}/merge", headers=H)
+    assert r.status_code == 409 and "still running" in r.json()["detail"]
+    assert db.get_item(iid)["status"] == "new"
+    assert client.post("/api/items/99999/merge", headers=H).status_code == 404

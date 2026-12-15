@@ -85,6 +85,28 @@ def test_hidden_event_titles():
     assert rule_priority(meeting, c, TODAY, conflicts)[0] == "normal"  # only whole titles match
 
 
+def test_gmail_actionable_only_hides_low(tmp_path):
+    from datetime import datetime, timezone
+    from app.db import DB
+    from app.sources.base import Item
+    from app.triage import run_triage
+
+    db = DB(tmp_path / "t.db")
+    db.upsert_items([Item(source="gmail", external_id=str(i), kind="email", title=f"m{i}",
+                          meta={"from": "a@b.com"}) for i in (1, 2)], "2026-12-14T00:00:00+00:00")
+    ids = [r["id"] for r in db.q("SELECT id FROM items ORDER BY external_id")]
+    db.set_priority(ids[0], "low", "Shipping notice")  # judged before the setting was on
+
+    class FakeLLM:
+        def run(self, prompt, **kw):
+            return '[{"id": %d, "priority": "low", "reason": "Receipt"}]' % ids[1]
+    c = cfg()
+    c.sources.gmail.actionable_only = True
+    run_triage(db, c, FakeLLM(), datetime(2026, 12, 14, tzinfo=timezone.utc))
+    got = {r["id"]: (r["priority"], r["reason"]) for r in db.q("SELECT * FROM items")}
+    assert got == {ids[0]: ("ignore", "Shipping notice"), ids[1]: ("ignore", "Receipt")}
+
+
 # ---- parsing ----------------------------------------------------------------
 
 def test_parse_when():

@@ -45,6 +45,8 @@ class GmailConfig(BaseModel):
     enabled: bool = False
     query: str = "in:inbox newer_than:2d"
     max_results: int = 40
+    # Hide mail Claude rates low (automated but maybe useful later): only actionable mail shows.
+    actionable_only: bool = False
 
 
 class GoogleCalendarConfig(BaseModel):

@@ -45,6 +45,11 @@ def hidden_event(title: str, cfg: Config) -> bool:
     return _norm(title) in {_norm(t) for t in cfg.rules.ignore_event_titles}
 
 
+def _hide_low(item: dict, cfg: Config) -> bool:
+    """Accounts set to actionable-only hide mail Claude rates low."""
+    return item["kind"] == "email" and item.get("source") == "gmail" and cfg.sources.gmail.actionable_only
+
+
 def find_conflicts(events: list[dict], cfg: Config | None = None) -> dict[int, list[str]]:
     """Overlapping timed events you're attending and marked busy for, across all calendars."""
     live = [
@@ -152,6 +157,9 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     conflicts = find_conflicts([i for i in items if i["kind"] == "event"], cfg)
     undecided = []
     for it in items:
+        if _hide_low(it, cfg) and it["priority"] == "low":  # mail judged before the setting was on
+            db.set_priority(it["id"], "ignore", it["reason"] or "Not actionable")
+            continue
         p, reason = rule_priority(it, cfg, today, conflicts)
         if it["kind"] == "email" and it["priority"] is not None and p is None:
             continue  # Claude judges an email once; rules re-run for everything since they're free
@@ -173,6 +181,8 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
             continue
         for it in batch:
             p, reason = decided.get(it["id"], ("normal", "Not sorted by Claude"))
+            if p == "low" and _hide_low(it, cfg):
+                p = "ignore"
             db.set_priority(it["id"], p, reason)
 
     return db.q(

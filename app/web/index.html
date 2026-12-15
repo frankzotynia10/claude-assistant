@@ -77,6 +77,10 @@
   .btns { display: flex; gap: 8px; flex-wrap: wrap; }
   .btn { padding: 9px 16px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line); font-size: 15px; font-weight: 550; }
   .btn:active { background: var(--raised); }
+  .prs { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .prs .pr { display: flex; align-items: center; gap: 12px; padding: 8px 0; }
+  .prs .pr .t { flex: 1; font-size: 14px; }
+  .prs .pr.merged { opacity: .45; }
   .btn.primary { background: var(--text); color: var(--bg); border-color: transparent; }
   .btn.accent { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
   .btn.wide { flex: 1; text-align: center; padding: 12px 16px; }
@@ -270,6 +274,49 @@ function renderLogin(msg) {
   setTimeout(() => input.focus(), 50);
 }
 
+// ---- merging pull requests ----
+function mergeButton(it, out, onMerged) {
+  if (it.kind !== "pr" || it.meta.draft || it.meta.checks === "failing") return null;
+  const label = "Merge";
+  const b = el("button", { class: "btn accent" }, label);
+  b.onclick = async (ev) => {
+    ev.stopPropagation();
+    if (!confirm(`Merge ${it.meta.repo}#${it.meta.number} into its main branch?\n\n${it.title}`)) return;
+    b.disabled = true; b.textContent = "Merging…"; busy(true);
+    try {
+      const r = await api(`/api/items/${it.id}/merge`, { method: "POST" });
+      b.textContent = "Merged"; out.replaceChildren(el("div", { class: "reason" }, `Merged (${r.method}).`));
+      onMerged && onMerged();
+    } catch (e) { b.disabled = false; b.textContent = label; out.replaceChildren(el("div", { class: "reason" }, e.message)); }
+    busy(false);
+  };
+  return b;
+}
+
+// Open PRs a report mentions, by link (github.com/o/r/pull/N) or name (o/r#N or r#N).
+function prsIn(text, prs) {
+  prs = prs.filter(p => p.meta && typeof p.meta.repo === "string" && p.meta.repo.includes("/") && p.meta.number);
+  const esc = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return prs.filter(p => {
+    const repo = p.meta.repo, n = String(p.meta.number), short = repo.split("/")[1];
+    // A bare "#70" counts only when no other tracked PR has that number.
+    if (prs.filter(q => String(q.meta.number) === n).length === 1 && new RegExp(`(^|[^\\w/])#${n}\\b`).test(text)) return true;
+    return new RegExp(`github\\.com/${esc(repo)}/pull/${n}\\b|(^|[^\\w-])(${esc(repo)}|${esc(short)})\\s?#${n}\\b`, "i").test(text);
+  });
+}
+
+function prStrip(prs) {
+  const box = el("div", { class: "prs" }, el("div", { class: "mh" }, "Merge from here"));
+  for (const p of prs) {
+    const out = el("div");
+    const row = el("div", { class: "pr" }, el("div", { class: "t" }, p.title, el("div", { class: "src" }, `CI ${p.meta.checks}`)));
+    const b = mergeButton(p, out, () => row.classList.add("merged"));
+    row.append(b || el("span", { class: "src" }, p.meta.draft ? "draft" : "CI failing"));
+    box.append(row, out);
+  }
+  return box;
+}
+
 // ---- inbox ----
 const KIND = { email: "Email", event: "Calendar", pr: "Pull request", task: "Task", mention: "Asana" };
 const LEVEL = { high: "Needs you", normal: "Worth a look", low: "Low priority" };
@@ -285,10 +332,15 @@ function itemRow(it) {
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
   const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : (it.meta && it.meta.repo) || "";
+  // Outlook items open the Outlook app (its inbox or calendar: Microsoft has no link to one message);
+  // "Web" still opens the exact message in the browser.
+  const app = it.source === "outlook_mail" ? "ms-outlook://emails" : it.source === "outlook_calendar" ? "ms-outlook://events" : null;
   const btns = el("div", { class: "btns" },
-    it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: "btn primary" }, "Open") : null,
+    app ? el("a", { href: app, class: "btn primary" }, "Open in Outlook") : null,
+    it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: app ? "btn" : "btn primary" }, app ? "Web" : "Open") : null,
     el("button", { class: "btn", on: { click: () => setStatus("done") } }, "Done"),
     el("button", { class: "btn", on: { click: () => setStatus("dismissed") } }, "Dismiss"));
+  if (it.kind === "pr") { const m = mergeButton(it, out, () => { row.classList.add("leaving"); setTimeout(() => { row.remove(); counts(); }, 900); }); if (m) btns.append(m); }
   if (it.kind === "pr" && it.meta.checks === "failing") {
     const b = el("button", { class: "btn accent" }, "Suggest fix");
     b.onclick = async () => {
@@ -396,13 +448,15 @@ function md(text) {
   return root;
 }
 
-function reportCard(r, open) {
+function reportCard(r, open, prs = []) {
   const card = el("div", { class: "card report" + (open ? " open" : ""), id: "report-" + r.id });
   const body = md(r.content);
+  const mine = prsIn(r.content, prs);
   const toggle = el("button", { class: "toggle" }, open ? "Show less" : "Read more");
   toggle.onclick = () => { const o = card.classList.toggle("open"); toggle.textContent = o ? "Show less" : "Read more"; };
-  card.append(el("div", { class: "h" }, el("div", {}, el("div", {}, r.title),
-    el("div", { class: "src" }, [r.source, when(r.ts)].filter(Boolean).join(" · ")))), body, toggle);
+  card.append(...[el("div", { class: "h" }, el("div", {}, el("div", {}, r.title),
+    el("div", { class: "src" }, [r.source, when(r.ts)].filter(Boolean).join(" · ")))), body, toggle,
+    mine.length ? prStrip(mine) : null].filter(Boolean));
   requestAnimationFrame(() => { if (!open && body.scrollHeight <= body.clientHeight + 4) toggle.remove(); });
   return card;
 }
@@ -431,8 +485,9 @@ async function renderBrief() {
 
 async function renderReports() {
   $sub.textContent = "Weekly job search, workout check-in and PR reports.";
-  const rows = await api("/api/reports");
-  show(rows.length ? rows.map(r => reportCard(r, r.id === openReport || (openReport == null && r === rows[0])))
+  const [rows, items] = await Promise.all([api("/api/reports"), api("/api/items?min_priority=ignore").catch(() => [])]);
+  const prs = items.filter(i => i.kind === "pr" && i.source === "github");
+  show(rows.length ? rows.map(r => reportCard(r, r.id === openReport || (openReport == null && r === rows[0]), prs))
     : el("div", { class: "empty" }, el("div", { class: "big" }, "No reports yet"), "Scheduled reports show up here."));
   if (openReport != null) {
     const c = document.getElementById("report-" + openReport);
