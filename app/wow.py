@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 import httpx
 
 from .config import Config, WowConfig
+from .discord import clip
 from .db import DB
 
 log = logging.getLogger(__name__)
@@ -215,13 +216,41 @@ def render(m: Market, cfg: WowConfig, when: str) -> tuple[str, str, str]:
     return title, "\n".join(lines), " · ".join(bits) or "Nothing stands out today."
 
 
+def embed(m: Market, cfg: WowConfig, when: str) -> dict:
+    """The same report as a compact Discord card."""
+    b, s, c = buys(m, cfg.min_buy_copper, cfg.max_hold_gold), sells(m), crafts(m)
+    fields = [
+        {"name": "🛒 Buy and hold", "value": clip([
+            f"**{link(o['id'], o['name'])}** {gold(o['now'])} → {gold(o['target'])} (+{o['pct'] * 100:.0f}%) · "
+            f"{o['spd']:.0f}/day · hold {o['hold']}" for o in b] or ["Nothing liquid is unusually cheap."])},
+        {"name": "💰 Sell now", "value": clip([
+            f"**{link(o['id'], o['name'])}** {gold(o['now'])} ({o['ratio']:.1f}x usual {gold(o['usual'])}) · {o['spd']:.0f}/day"
+            for o in s] or ["Your herbs, fish and potions are at normal prices."])},
+        {"name": "⚗️ Worth crafting", "value": clip([
+            f"**{link(o['id'], o['name'])}** +{gold(o['profit'])} each (mats {gold(o['cost'])}) · {o['spd']:.0f}/day"
+            + (" · cooldown" if o["cooldown"] else "") for o in c] or ["Nothing clears 2g profit right now."])},
+    ]
+    stamp = f"Prices {m.updated:%b %d %H:%M} UTC · " if m.updated else ""
+    return {
+        "title": f"AH {when} report", "url": SITE, "color": 0xE8B44C,
+        "description": f"Alliance PvE · {', '.join(p.title() for p in cfg.professions)}",
+        "fields": fields,
+        "footer": {"text": f"{stamp}Data by Umbral Market (umbralmarket.com)"},
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def run_report(cfg: Config, db: DB, when: str | None = None) -> dict:
-    from . import notify
+    from . import discord, notify
 
     if when is None:
         from zoneinfo import ZoneInfo
         when = "morning" if datetime.now(ZoneInfo(cfg.timezone)).hour < 12 else "evening"
     m = fetch(cfg.wow)
+    if cfg.wow.deliver == "discord" and discord.webhook():
+        discord.post(embed(m, cfg.wow, when), image="murloc.webp")
+        log.info("AH %s report posted to Discord", when)
+        return {"discord": True}
     title, content, summary = render(m, cfg.wow, when)
     rid = db.add_report("WoW auction house", title, content)
     notify.send(cfg, db, title, summary, priority=3, click=f"/?tab=brief&report={rid}",

@@ -107,6 +107,7 @@ class WowConfig(BaseModel):
     report_times: list[str] = Field(default_factory=lambda: ["06:00", "20:00"])
     min_buy_copper: int = 10000  # ignore buy ideas under 1 gold a unit
     max_hold_gold: int = 300  # suggest holding no more than this much gold in any one item
+    deliver: str = "discord"  # "discord" (needs DISCORD_WEBHOOK_URL) or "app"
 
 
 class AccessConfig(BaseModel):
@@ -120,6 +121,7 @@ class AccessConfig(BaseModel):
 class Config(BaseModel):
     timezone: str = "UTC"
     poll_minutes: int = 20
+    brief_enabled: bool = False  # the scheduled morning brief (push + Claude call)
     brief_time: str = "07:00"
     calendar_lookahead_hours: int = 36
     # A sentence or two about you, given to Claude when it judges email importance.

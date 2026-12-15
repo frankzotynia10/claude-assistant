@@ -62,3 +62,29 @@ def test_crafts_and_render():
     assert "Data by [Umbral Market](https://umbralmarket.com/forever)" in body
     assert "(https://umbralmarket.com/forever/item/1)" in body
     assert "Craft Transmute: Arcanite" in summary
+
+
+def test_discord_card(monkeypatch):
+    import json
+    import httpx
+    from app import discord, wow
+    rows = [row(1, "Arcanite Bar", 26 * G, spd=80), row(2, "Thorium Bar", G // 4), row(3, "Arcane Crystal", 11 * G)]
+    rec = [{"name": "Transmute: Arcanite", "product": 1, "qty": 1, "reagents": [[2, 1], [3, 1]], "skill": 275}]
+    m = market(rows, {1: [26 * G] * 35, 2: [G // 4] * 35, 3: [11 * G] * 35}, rec)
+    e = wow.embed(m, WowConfig(), "evening")
+    assert e["title"] == "AH evening report" and len(e["fields"]) == 3
+    assert "Umbral Market" in e["footer"]["text"]
+    assert "(https://umbralmarket.com/forever/item/1)" in e["fields"][2]["value"]
+    assert all(len(f["value"]) <= 1024 for f in e["fields"])
+    assert discord.clip(["x" * 600, "y" * 600]) == "x" * 600
+
+    sent = {}
+    def fake_post(url, data, files, timeout):
+        sent.update(url=url, payload=json.loads(data["payload_json"]), files=files)
+        return httpx.Response(204, request=httpx.Request("POST", url))
+    monkeypatch.setenv("DISCORD_WEBHOOK_URL", "https://discord.test/hook")
+    monkeypatch.setattr(discord.httpx, "post", fake_post)
+    discord.post(e, image="murloc.webp")
+    assert sent["payload"]["embeds"][0]["image"]["url"] == "attachment://murloc.webp"
+    assert sent["payload"]["allowed_mentions"] == {"parse": []}
+    assert sent["files"]["files[0]"][0] == "murloc.webp" and len(sent["files"]["files[0]"][1]) > 1000

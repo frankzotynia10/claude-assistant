@@ -42,9 +42,10 @@ async def lifespan(_: FastAPI):
         sched = BackgroundScheduler(timezone=cfg.timezone)
         sched.add_job(assistant.poll, "interval", minutes=cfg.poll_minutes, id="poll",
                       next_run_time=utcnow() + timedelta(seconds=5), max_instances=1, coalesce=True)
-        hh, mm = (int(x) for x in cfg.brief_time.split(":"))
-        sched.add_job(assistant.make_brief, CronTrigger(hour=hh, minute=mm, timezone=cfg.timezone),
-                      id="brief", max_instances=1, coalesce=True)
+        if cfg.brief_enabled:  # off by default: the Inbox already shows the same things
+            hh, mm = (int(x) for x in cfg.brief_time.split(":"))
+            sched.add_job(assistant.make_brief, CronTrigger(hour=hh, minute=mm, timezone=cfg.timezone),
+                          id="brief", max_instances=1, coalesce=True)
         if cfg.wow.enabled:
             for t in cfg.wow.report_times:
                 h, mi = (int(x) for x in t.split(":"))
@@ -52,7 +53,7 @@ async def lifespan(_: FastAPI):
                               args=[cfg, db], id=f"wow-{t}", max_instances=1, coalesce=True,
                               misfire_grace_time=1800)
         sched.start()
-        log.info("polling every %s min; brief at %s %s", cfg.poll_minutes, cfg.brief_time, cfg.timezone)
+        log.info("polling every %s min; brief %s", cfg.poll_minutes, cfg.brief_time if cfg.brief_enabled else "off")
     yield
     if sched:
         sched.shutdown(wait=False)
