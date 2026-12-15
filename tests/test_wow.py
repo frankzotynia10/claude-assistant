@@ -74,7 +74,7 @@ def test_discord_card(monkeypatch):
     e = wow.embed(m, WowConfig(), "evening")
     assert e["title"] == "AH evening report" and len(e["fields"]) == 3
     assert "Umbral Market" in e["footer"]["text"]
-    assert "(https://umbralmarket.com/forever/item/1)" in e["fields"][2]["value"]
+    assert "(https://umbralmarket.com/forever/item/1)" in e["fields"][2]["value"] and "profit** each" in e["fields"][2]["value"]
     assert all(len(f["value"]) <= 1024 for f in e["fields"])
     assert discord.clip(["x" * 600, "y" * 600]) == "x" * 600
 

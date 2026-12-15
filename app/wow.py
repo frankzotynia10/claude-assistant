@@ -220,22 +220,25 @@ def embed(m: Market, cfg: WowConfig, when: str) -> dict:
     """The same report as a compact Discord card."""
     b, s, c = buys(m, cfg.min_buy_copper, cfg.max_hold_gold), sells(m), crafts(m)
     fields = [
-        {"name": "🛒 Buy and hold", "value": clip([
-            f"**{link(o['id'], o['name'])}** {gold(o['now'])} → {gold(o['target'])} (+{o['pct'] * 100:.0f}%) · "
-            f"{o['spd']:.0f}/day · hold {o['hold']}" for o in b] or ["Nothing liquid is unusually cheap."])},
-        {"name": "💰 Sell now", "value": clip([
-            f"**{link(o['id'], o['name'])}** {gold(o['now'])} ({o['ratio']:.1f}x usual {gold(o['usual'])}) · {o['spd']:.0f}/day"
+        {"name": "🛒 Buy now, sell later", "value": clip([
+            f"**{link(o['id'], o['name'])}**\nBuy up to {o['hold']} at {gold(o['now'])}. List them at {gold(o['target'])} "
+            f"and make about **{gold(o['per_unit'])} each** (total {gold(o['per_unit'] * o['hold'])})."
+            for o in b] or ["Nothing is unusually cheap right now."])},
+        {"name": "💰 Sell yours now", "value": clip([
+            f"**{link(o['id'], o['name'])}**: going for {gold(o['now'])}, usually {gold(o['usual'])}."
             for o in s] or ["Your herbs, fish and potions are at normal prices."])},
-        {"name": "⚗️ Worth crafting", "value": clip([
-            f"**{link(o['id'], o['name'])}** +{gold(o['profit'])} each (mats {gold(o['cost'])}) · {o['spd']:.0f}/day"
-            + (" · cooldown" if o["cooldown"] else "") for o in c] or ["Nothing clears 2g profit right now."])},
+        {"name": "⚗️ Craft and sell", "value": clip([
+            f"**{link(o['id'], o['name'])}**: costs {gold(o['cost'])} to make, sells for {gold(o['sell'])}, "
+            f"**{gold(o['profit'])} profit** each." + (" Daily cooldown, so do it every time." if o["cooldown"] else "")
+            for o in c] or ["Nothing is worth crafting right now."])},
     ]
     stamp = f"Prices {m.updated:%b %d %H:%M} UTC · " if m.updated else ""
     return {
         "title": f"AH {when} report", "url": SITE, "color": 0xE8B44C,
         "description": f"Alliance PvE · {', '.join(p.title() for p in cfg.professions)}",
         "fields": fields,
-        "footer": {"text": f"{stamp}Data by Umbral Market (umbralmarket.com)"},
+        "footer": {"text": f"{stamp}Profits are after the 5% AH cut. Buy amounts are about 2 days of sales, max "
+                           f"{cfg.max_hold_gold}g per item. Data by Umbral Market (umbralmarket.com)"},
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
