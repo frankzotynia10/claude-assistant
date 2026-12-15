@@ -41,3 +41,41 @@ def test_report_needs_token_and_limits(client):
     assert client.post("/api/reports", json={"title": "x", "content": "y"}).status_code == 401
     assert client.post("/api/reports", json={"title": "", "content": "y"}, headers=H).status_code == 422
     assert client.post("/api/reports", json={"title": "x", "content": "y" * 30001}, headers=H).status_code == 422
+
+
+MAIL = {"id": "AAMk1=", "subject": "Re: site visit", "sender": "sam@example.com", "senderName": "Sam",
+        "receivedDateTime": "2026-12-14T20:45:20.000Z", "summary": "Thank you!\r\n\r\nSam",
+        "webLink": "https://outlook.office365.com/owa/?ItemID=1", "importance": "normal", "extra": "ignored"}
+EVENT = {"id": "AAkA1", "subject": "Site call", "start": {"dateTime": "2026-12-15T15:30:00.0000000", "timeZone": "UTC"},
+         "end": {"dateTime": "2026-12-15T16:00:00.0000000", "timeZone": "UTC"}, "isAllDay": False,
+         "isCancelled": False, "showAs": "tentative", "calendarOwnerResponse": "notResponded",
+         "location": "Microsoft Teams Meeting", "webLink": "javascript:alert(1)"}
+PTO = {"id": "AAkA2", "subject": "PTO", "start": {"dateTime": "2026-12-14T00:00:00.0000000", "timeZone": "UTC"},
+       "end": {"dateTime": "2026-12-15T00:00:00.0000000", "timeZone": "UTC"}, "isAllDay": True,
+       "calendarOwnerResponse": "organizer", "showAs": "oof"}
+
+
+def test_outlook_relay(client, monkeypatch):
+    import app.assistant as a
+    monkeypatch.setattr(a, "run_triage", lambda *args: [])
+    r = client.post("/api/relay/outlook", headers=H,
+                    json={"emails": [MAIL], "events": [EVENT, PTO], "events_complete": True})
+    assert r.status_code == 200 and r.json() == {"accepted": {"emails": 1, "events": 2}}
+    from app.main import db
+    items = {i["external_id"]: i for i in db.q("SELECT * FROM items")}
+    m = items["AAMk1="]
+    assert m["source"] == "outlook_mail" and m["kind"] == "email" and m["body"] == "Thank you! Sam"
+    assert m["meta"]["from"] == "Sam <sam@example.com>"
+    ev = items["AAkA1"]
+    assert ev["ts"] == "2026-12-15T15:30:00+00:00" and ev["url"] == ""  # non-https link dropped
+    assert ev["meta"]["response"] == "notResponded"
+    pto = items["AAkA2"]  # all-day: local midnight in the configured timezone (UTC in tests)
+    assert pto["ts"] == "2026-12-14T00:00:00+00:00" and pto["meta"]["response"] == "accepted"
+
+    # A later complete event list without PTO retires it; mail is never retired.
+    client.post("/api/relay/outlook", headers=H, json={"events": [EVENT], "events_complete": True})
+    status = {i["external_id"]: i["status"] for i in db.q("SELECT * FROM items")}
+    assert status == {"AAMk1=": "new", "AAkA1": "new", "AAkA2": "gone"}
+
+    assert client.post("/api/relay/outlook", json={"emails": [MAIL]}).status_code == 401
+    assert client.post("/api/relay/outlook", headers=H, json={"emails": [{"id": "x"}]}).status_code == 422

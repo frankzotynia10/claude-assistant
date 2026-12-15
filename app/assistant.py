@@ -60,6 +60,32 @@ class Assistant:
         finally:
             self._poll_lock.release()
 
+    def ingest(self, body) -> dict:
+        """Store Outlook mail and events relayed by the cloud task, then triage and alert."""
+        from .sources import relay
+
+        now = utcnow()
+        tz = FetchContext(self.cfg, self.db, now).tz
+        out = {}
+        with self._poll_lock:  # don't triage at the same time as a poll
+            for name, items, complete in (
+                (relay.MAIL_SOURCE, relay.mail_items(body.emails, tz), False),
+                (relay.CAL_SOURCE, relay.event_items(body.events, tz), body.events_complete),
+            ):
+                seen_at = utcnow().isoformat()
+                changed = self.db.upsert_items(items, seen_at)
+                if complete:
+                    self.db.mark_gone(name, "event", seen_at)
+                if items or complete:
+                    self.db.set_source_status(name, "ok", f"{len(items)} relayed by the cloud task, "
+                                                          f"{changed} new or changed")
+                out[name] = changed
+            alerts = run_triage(self.db, self.cfg, self.llm, now)
+            if alerts and alert_items(self.cfg, self.db, alerts):
+                self.db.mark_notified([a["id"] for a in alerts])
+        out["alerts"] = len(alerts)
+        return out
+
     def make_brief(self, push: bool = True) -> dict:
         d = brief_mod.digest(self.db, self.cfg, utcnow())
         content, used_llm = d, False

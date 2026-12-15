@@ -10,7 +10,7 @@ from pathlib import Path
 
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
@@ -20,6 +20,7 @@ from .assistant import Assistant
 from .config import DATA_DIR, load_config
 from .db import DB, utcnow
 from .llm import LimitReached, LLMError
+from .sources.relay import RelayBody
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("assistant")
@@ -203,6 +204,23 @@ def add_report(body: ReportBody):
     notify.send(cfg, db, body.title.strip(), _preview(body.content), priority=3,
                 click=f"/?tab=brief&report={rid}", tags=["memo"], tag=f"report-{rid}")
     return {"id": rid}
+
+
+@app.post("/api/relay/outlook", dependencies=[Depends(auth)])
+def relay_outlook(body: RelayBody, background: BackgroundTasks):
+    """Outlook mail and calendar from the hourly cloud task (see app/sources/relay.py).
+
+    Triage can call Claude, so it runs after the response is sent.
+    """
+    background.add_task(_ingest, body)
+    return {"accepted": {"emails": len(body.emails), "events": len(body.events)}}
+
+
+def _ingest(body: RelayBody) -> None:
+    try:
+        log.info("Outlook relay: %s", assistant.ingest(body))
+    except Exception:
+        log.exception("Outlook relay failed")
 
 
 @app.get("/api/reports", dependencies=[Depends(auth)])
