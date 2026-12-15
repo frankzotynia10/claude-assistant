@@ -219,7 +219,8 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     """Triage open items and return the high-priority ones not yet alerted."""
     today = now.astimezone(ZoneInfo(cfg.timezone)).date()
     items = db.q("SELECT * FROM items WHERE status='new'")
-    conflicts = find_conflicts([i for i in items if i["kind"] == "event"], cfg)
+    hidden = memory.hidden(db)
+    conflicts = find_conflicts([i for i in items if i["kind"] == "event" and (i["source"], i["title"]) not in hidden], cfg)
     undecided = []
     muted = memory.muted(db)
     for it in items:
@@ -227,6 +228,8 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
             db.set_priority(it["id"], "ignore", it["reason"] or "Not actionable")
             continue
         p, reason = rule_priority(it, cfg, today, conflicts)
+        if (it["source"], it["title"]) in hidden and it["kind"] not in memory.LEARNED:
+            p, reason = "ignore", memory.HIDDEN_REASON
         if p is None and it["kind"] == "email" and memory.address(it["meta"].get("from", "")) in muted:
             p, reason = "ignore", "You marked this sender not important"
         if it["priority"] is not None and p is None:
@@ -241,7 +244,7 @@ def run_triage(db: DB, cfg: Config, llm: Claude, now: datetime) -> list[dict]:
     for i in range(0, len(undecided), LLM_BATCH):
         batch = undecided[i : i + LLM_BATCH]
         try:
-            decided = llm_triage(llm, cfg, batch, memory.facts_text(db), memory.feedback(db, memory.EXAMPLES))
+            decided = llm_triage(llm, cfg, batch, memory.facts_text(db), memory.lessons(db, memory.EXAMPLES))
         except LLMError as e:
             log.warning("Claude triage skipped: %s", e)
             for it in batch:  # shown as normal; never retried, so a failure can't loop on tokens

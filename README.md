@@ -28,7 +28,7 @@ Your [reminders](#ask-and-memory) first, then everything that needs you, sorted 
 "Needs you" items are pushed to your phone.
 
 - Tap an item to expand it, tick the box when it's done, or swipe left to dismiss it.
-- Swipe an email or Teams chat right if it's **not important**.
+- Swipe right if it's **not important**.
 - Pull down to check sources right away. [Relayed](#relaying-outlook-and-teams) Outlook and Teams data
   only updates when the next delivery arrives.
 
@@ -40,10 +40,14 @@ Your [reminders](#ask-and-memory) first, then everything that needs you, sorted 
 | **GitHub** | Open pull requests that involve you, with failing checks and review requests first. |
 | **Asana** | Factory acceptance tests due this week: project, day and who runs each one. |
 
-**It learns what you ignore.** Swipe an email or Teams chat right, or open it and tap **Not important**,
-and the sorter uses it as an example from then on. Automated email senders marked twice are skipped
-automatically. People never are. To undo one, find it at the bottom of **Everything** and tap
-**Put back**.
+**It learns what you ignore.** Swipe an item right, or open it and tap **Not important**:
+
+- **Emails and Teams chats** become examples for the sorter, which then hides similar ones. Automated
+  email senders marked twice are skipped automatically. People never are.
+- **Anything else,** such as a meeting or a pull request, stays hidden along with any others from the same
+  source with the same title.
+
+To undo one, find it at the bottom of **Everything** and tap **Put back**.
 
 **Pull requests** can be merged from the app. It re-checks first and refuses drafts, conflicts, and
 checks that are failing or still running. If checks are failing, **Suggest fix** asks Claude to explain
@@ -155,7 +159,7 @@ chown -R 99:100 /mnt/user/appdata/claude-assistant
 docker compose pull && docker compose up -d
 ```
 
-To update later, run the last line again.
+To update later, run the last line again. An open phone app reloads itself the next time you switch to it.
 
 ### 2. Claude
 
@@ -289,14 +293,14 @@ Every `/api` request except `/api/health` and `/api/in/...` needs `Authorization
 |---|---|---|
 | GET | `/api/items?min_priority=normal&status=new` | List items |
 | POST | `/api/items/{id}/status` | Set `{"status": "done"}`, `"dismissed"` or `"new"` |
-| POST | `/api/items/{id}/not-important` | Hide an email or Teams chat and teach the sorter |
+| POST | `/api/items/{id}/not-important` | Hide an item, and ones like it from then on |
 | POST | `/api/items/{id}/merge` | Merge a pull request |
 | POST | `/api/items/{id}/suggest-fix` | Suggest a fix for failing checks |
 | GET | `/api/items/{id}/suggestions` | Earlier fix suggestions |
 | POST | `/api/ask` | `{"question": "...", "history": [{"me": true, "text": "..."}]}` |
 | GET | `/api/reminders` | The Reminders list |
 | POST | `/api/reminders/{id}/done` | Tick one. A repeating one moves to its next time |
-| GET | `/api/memory` | Facts, reminders, and mail and chats marked not important |
+| GET | `/api/memory` | Facts, reminders, and items marked not important |
 | DELETE | `/api/memory/{kind}/{id}` | Remove one. `kind` is `facts`, `reminders` or `feedback` (marked not important, which puts it back in the Inbox) |
 | GET, POST | `/api/reports` | List reports, or add one: `{"title", "content", "source"}` (markdown) |
 | POST | `/api/relay/outlook` | [Deliver Outlook mail, events and Teams messages](#relaying-outlook-and-teams) |

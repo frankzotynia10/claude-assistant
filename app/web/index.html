@@ -281,10 +281,21 @@ const ICON = {
 
 const token = () => localStorage.getItem("apiToken");
 class NeedLogin extends Error {}
+const VERSION = "__VERSION__";  // filled in by the server
+let newVersion = null;
+function updated() {  // reload if the server has a newer page, but never over something half typed
+  if (!newVersion || sessionStorage.getItem("reloadedFor") === newVersion) return false;
+  if ([...document.querySelectorAll("textarea, input")].some(i => i.value && i.value !== i.defaultValue && i.offsetParent)) return false;
+  sessionStorage.setItem("reloadedFor", newVersion);  // once per version, so it can't loop
+  location.replace("/?tab=" + tab);
+  return true;
+}
 
 async function api(path, opts = {}) {
   if (!token()) throw new NeedLogin("");
   const r = await fetch(path, { ...opts, headers: { "Authorization": "Bearer " + token(), "Content-Type": "application/json" } });
+  const v = r.headers.get("X-App-Version");
+  newVersion = v && v !== VERSION ? v : null;
   if (r.status === 401) { localStorage.removeItem("apiToken"); throw new NeedLogin("That token didn't work."); }
   const data = await r.json().catch(() => null);
   if (!r.ok) throw new Error((data && data.detail) || ("HTTP " + r.status));
@@ -378,10 +389,10 @@ function itemRow(it) {
   const setStatus = (s) => leave(`/api/items/${it.id}/status`, { status: s });
   const leave = async (path, body) => {
     row.classList.add("leaving");
-    try { await api(path, { method: "POST", body: body && JSON.stringify(body) }); setTimeout(() => { row.remove(); counts(); if (path.endsWith("not-important") && showLow) render(); }, 250); }
+    try { await api(path, { method: "POST", body: body && JSON.stringify(body) }); setTimeout(() => { row.remove(); counts(); if (path.endsWith("not-important")) render(); }, 250); }
     catch (e) { row.classList.remove("leaving", "armed"); row.style.transform = ""; row.classList.add("open"); out.replaceChildren(el("div", { class: "reason" }, e.message)); }
   };
-  const notImportant = ["email", "message"].includes(it.kind) ? () => leave(`/api/items/${it.id}/not-important`) : null;  // the rest follow fixed rules
+  const notImportant = () => leave(`/api/items/${it.id}/not-important`);
   const box = el("button", { class: "check", title: "Done", "aria-label": "Mark done" }, svg(ICON.check));
   box.onclick = () => { box.classList.add("done"); setStatus("done"); };
   const meta = it.kind === "email" ? it.meta.from : it.kind === "mention" ? (it.meta.projects || []).join(", ") : it.kind === "reminder" ? when(it.meta.due) : it.kind === "event" ? `${when(it.meta.start)} · ${it.meta.calendar}` : it.kind === "fat" ? it.meta.assignee : it.kind === "message" ? `${CHAT[it.meta.chat] || "Group chat"} · ${when(it.ts)}` : it.kind === "news" || it.kind === "note" ? when(it.ts) : (it.meta && it.meta.repo) || "";
@@ -391,7 +402,7 @@ function itemRow(it) {
   const btns = el("div", { class: "btns" },
     app ? el("a", { href: app, class: "btn primary" }, "Open")
       : it.url ? el("a", { href: it.url, target: "_blank", rel: "noopener", class: "btn primary" }, "Open") : null,
-    notImportant ? el("button", { class: "btn", on: { click: notImportant } }, "Not important") : null);
+    el("button", { class: "btn", on: { click: notImportant } }, "Not important"));
   if (it.kind === "pr") { const m = mergeButton(it, out, () => { row.classList.add("leaving"); setTimeout(() => { row.remove(); counts(); }, 900); }); if (m) btns.append(m); }
   if (it.kind === "pr" && it.meta.checks === "failing") {
     const b = el("button", { class: "btn accent" }, "Suggest fix");
@@ -498,7 +509,7 @@ function markedSection(m) {  // at the end of Everything: what you marked not im
         try { await api(`/api/memory/feedback/${f.id}`, { method: "DELETE" }); } catch (e) { alert(e.message); }
         render();
       };
-      return el("div", { class: "r" }, el("div", { class: "grow" }, el("div", { class: "k plain" }, f.subject || "(no subject)"), el("div", { class: "v" }, f.sender)), b);
+      return el("div", { class: "r" }, el("div", { class: "grow" }, el("div", { class: "k plain" }, f.subject || "(no subject)"), el("div", { class: "v" }, f.sender || KIND[f.kind] || "")), b);
     })),
     rows.length < m.feedback.length ? el("button", { class: "btn", style: "margin-top:12px", on: { click: () => { allMarked = true; render(); } } }, `Show all ${m.feedback.length}`) : null,
     m.muted.length ? el("div", { class: "card note" }, "Always skipped now: " + m.muted.join(", ")) : null);
@@ -928,7 +939,7 @@ async function render() {
   busy(false);
 }
 
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; freshAddress = null; window.scrollTo(0, 0); render(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; if (updated()) return; freshAddress = null; window.scrollTo(0, 0); render(); });
 // ---- pull down to refresh (iOS-style rubber band) ----
 const $ptr = document.getElementById("ptr"), $page = document.getElementById("page");
 const TICKS = 12, TRIGGER = 72, HOLD = 58;
@@ -957,6 +968,8 @@ async function refresh() {
   const started = Date.now();
   try {
     if (tab === "inbox") await api("/api/poll", { method: "POST" }).catch(() => {});
+    else await api("/api/health").catch(() => {});
+    if (updated()) return;
     await render();
   } finally {
     await new Promise(r => setTimeout(r, Math.max(0, 600 - (Date.now() - started))));  // never flash
@@ -996,7 +1009,11 @@ if (["inbox", "brief", "ask", "status"].includes(wanted)) tab = wanted;
 if (wanted === "connectors") { tab = "status"; statusView = "connectors"; }
 if (params.get("report")) { tab = "brief"; openReport = Number(params.get("report")); }
 if ("serviceWorker" in navigator && window.isSecureContext) navigator.serviceWorker.register("/sw.js").catch(() => {});
-document.addEventListener("visibilitychange", () => { if (!document.hidden && tab === "inbox") render(); });
+document.addEventListener("visibilitychange", async () => {
+  if (document.hidden) return;
+  await api("/api/health").catch(() => {});
+  if (!updated() && tab === "inbox") render();
+});
 render();
 </script>
 </body>

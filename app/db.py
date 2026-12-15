@@ -88,7 +88,7 @@ CREATE TABLE IF NOT EXISTS reminders (
     repeat TEXT               -- NULL | daily | weekdays | weekly
 );
 
-CREATE TABLE IF NOT EXISTS feedback (  -- mail and Teams chats marked "not important"
+CREATE TABLE IF NOT EXISTS feedback (  -- items marked "not important"
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     ts TEXT NOT NULL,
     item_id INTEGER NOT NULL UNIQUE,

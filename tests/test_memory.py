@@ -183,6 +183,31 @@ def test_teams_chat_not_important(db, cfg):
     assert memory.feedback(db)[0]["subject"] == "Teams chat Lunch club: Sam: tacos today?"
 
 
+def test_other_kinds_stay_hidden_by_title(db, cfg):
+    def meeting(n, title="Weekly sync"):
+        at = NOW + timedelta(days=n)
+        return Item("outlook_calendar", f"e{n}", "event", title, "", "", at.isoformat(),
+                    {"start": at.isoformat(), "end": (at + timedelta(hours=1)).isoformat(), "response": "accepted"})
+    def shown():
+        return [i["external_id"] for i in db.q("SELECT * FROM items WHERE status='new' AND priority!='ignore' ORDER BY ts")]
+    prompts = []
+    llm = SimpleNamespace(run=lambda p, **k: prompts.append(p) or "[]")
+    db.upsert_items([meeting(1), meeting(8), meeting(2, "Site visit")], NOW.isoformat())
+    run_triage(db, cfg, llm, NOW)
+    assert shown() == ["e1", "e2", "e8"]
+    memory.mark_not_important(db, db.q("SELECT * FROM items WHERE external_id='e1'")[0])
+    assert shown() == ["e2"]  # right away, next week's too
+    db.upsert_items([meeting(15)], NOW.isoformat())
+    run_triage(db, cfg, llm, NOW)
+    assert shown() == ["e2"] and memory.feedback(db)[0]["kind"] == "event"
+    mail(db, 1)
+    run_triage(db, cfg, llm, NOW)
+    assert "Weekly sync" not in prompts[0] and memory.muted(db) == set()  # not a lesson for the mail sorter
+    memory.put_back(db, memory.feedback(db)[0]["id"])
+    run_triage(db, cfg, llm, NOW)
+    assert [e for e in shown() if e[0] == "e"] == ["e1", "e2", "e8", "e15"]
+
+
 def test_people_are_never_muted(db, cfg):
     for n in range(4):
         memory.mark_not_important(db, mail(db, n, "Dana <dana@work.com>"))

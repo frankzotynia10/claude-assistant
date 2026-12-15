@@ -25,6 +25,7 @@ MAX_FACT_CHARS = 300
 MAX_REMINDERS = 100
 MAX_ACTIONS = 5
 EXAMPLES = 40  # marked emails shown to the sorter
+LEARNED = ("email", "message")  # kinds Claude sorts
 MUTE_AFTER = 2  # marks before an automated sender is skipped without asking Claude
 REPEATS = ("daily", "weekdays", "weekly")
 
@@ -248,7 +249,7 @@ def fire_due(db: DB, cfg: Config, now: datetime | None = None) -> int:
     return len(went_off)
 
 
-# ---- mail and Teams chats marked not important ---------------------------------------------------
+# ---- marked not important ---------------------------------------------------
 
 
 def address(sender: str) -> str:
@@ -256,14 +257,28 @@ def address(sender: str) -> str:
 
 
 def feedback(db: DB, limit: int = 200) -> list[dict]:
-    return db.q("SELECT id, ts, sender, subject, automated FROM feedback ORDER BY id DESC LIMIT ?", (limit,))
+    return db.q("SELECT f.id, f.ts, f.sender, f.subject, f.automated, COALESCE(i.kind, 'email') AS kind"
+                " FROM feedback f LEFT JOIN items i ON i.id = f.item_id ORDER BY f.id DESC LIMIT ?", (limit,))
+
+
+def lessons(db: DB, limit: int) -> list[dict]:
+    """Marked mail and Teams chats: what Claude learns from."""
+    return [f for f in feedback(db, 1000) if f["kind"] in LEARNED][:limit]
+
+
+def hidden(db: DB) -> set[tuple[str, str]]:
+    """(source, title) of everything else that was marked. Fixed rules sort those, so there's nothing
+    to learn: the same title from the same place just stays hidden."""
+    rows = db.q("SELECT i.source, i.title, i.kind FROM feedback f JOIN items i ON i.id = f.item_id")
+    return {(r["source"], r["title"]) for r in rows if r["kind"] not in LEARNED}
 
 
 def mark_not_important(db: DB, item: dict) -> None:
     from .triage import AUTOMATED_SENDER
 
-    sender = item["meta"].get("from", "")
-    automated = bool(item["meta"].get("bulk") or AUTOMATED_SENDER.search(sender))
+    learned = item["kind"] in LEARNED
+    sender = item["meta"].get("from", "") if learned else ""
+    automated = learned and bool(item["meta"].get("bulk") or AUTOMATED_SENDER.search(sender))
     subject = item["title"]
     if item["kind"] == "message":  # the chat's name alone says nothing about why
         last = (item["body"].splitlines() or [""])[-1]
@@ -272,6 +287,12 @@ def mark_not_important(db: DB, item: dict) -> None:
          " ON CONFLICT(item_id) DO UPDATE SET ts=excluded.ts, sender=excluded.sender, subject=excluded.subject",
          (utcnow().isoformat(), item["id"], sender[:200], subject[:200], int(automated)))
     db.set_status(item["id"], "dismissed")
+    if not learned:  # other open ones with this title, such as next week's meeting
+        db.x("UPDATE items SET priority='ignore', reason=? WHERE source=? AND title=? AND status='new'",
+             (HIDDEN_REASON, item["source"], item["title"]))
+
+
+HIDDEN_REASON = "You marked this not important"
 
 
 def put_back(db: DB, feedback_id: int) -> bool:
@@ -288,7 +309,7 @@ def put_back(db: DB, feedback_id: int) -> bool:
 def muted(db: DB) -> set[str]:
     """Automated senders marked often enough to skip outright. People are never muted this way."""
     n: dict[str, int] = {}
-    for f in feedback(db, 1000):
+    for f in lessons(db, 1000):
         if f["automated"]:
             a = address(f["sender"])
             n[a] = n.get(a, 0) + 1

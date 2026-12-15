@@ -148,3 +148,9 @@ def test_reminders_api(client):
     assert client.post(f"/api/reminders/{r['id']}/done", headers=H).json() == {"ok": True}
     assert client.post(f"/api/reminders/{r['id']}/done", headers=H).status_code == 404
     assert client.get("/api/reminders", headers=H).json() == []
+
+
+def test_page_and_api_agree_on_the_version(client):
+    page = client.get("/").text
+    version = client.get("/api/health").headers["X-App-Version"]
+    assert f'const VERSION = "{version}"' in page and "__VERSION__" not in page

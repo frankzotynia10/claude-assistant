@@ -1,6 +1,7 @@
 """HTTP API (for the web page now and the iOS app later) plus the background schedule."""
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -14,7 +15,7 @@ from zoneinfo import ZoneInfo
 from apscheduler.schedulers.background import BackgroundScheduler
 from apscheduler.triggers.cron import CronTrigger
 from fastapi import BackgroundTasks, Depends, FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -44,6 +45,11 @@ def _hide_private_address(record: logging.LogRecord) -> bool:
 logging.getLogger("uvicorn.access").addFilter(_hide_private_address)
 
 WEB = Path(__file__).parent / "web"
+# A home-screen app keeps its page for days, so each answer names the current version and an older page
+# reloads itself.
+_page = (WEB / "index.html").read_text(encoding="utf-8")
+VERSION = hashlib.sha1(_page.encode()).hexdigest()[:12]
+PAGE = _page.replace("__VERSION__", VERSION)
 PRIORITY_ORDER = {"ignore": 0, "low": 1, "normal": 2, "high": 3}
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -92,7 +98,10 @@ async def cloudflare_access(request: Request, call_next):
         token = access.token_from(request.headers, request.cookies)
         if not await run_in_threadpool(access.verify, ca, token):
             return JSONResponse({"detail": "Sign in through Cloudflare Access."}, status_code=403)
-    return await call_next(request)
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["X-App-Version"] = VERSION
+    return response
 
 
 def auth(authorization: str = Header(default="")) -> None:
@@ -112,7 +121,7 @@ NO_CACHE = {"Cache-Control": "no-cache"}
 
 @app.get("/")
 def index():
-    return FileResponse(WEB / "index.html", headers=NO_CACHE)
+    return HTMLResponse(PAGE, headers=NO_CACHE)
 
 
 @app.get("/sw.js")
@@ -162,12 +171,12 @@ def set_status(item_id: int, body: StatusBody):
 
 @app.post("/api/items/{item_id}/not-important", dependencies=[Depends(auth)])
 def not_important(item_id: int):
-    """Hide an email or Teams chat and teach the sorter to skip ones like it."""
+    """Hide an item. Mail and Teams chats also teach the sorter; anything else stays hidden by title."""
     item = db.get_item(item_id)
     if not item:
         raise HTTPException(404, "No such item.")
-    if item["kind"] not in ("email", "message"):  # the rest follow fixed rules
-        raise HTTPException(400, "Only emails and Teams chats can be marked not important.")
+    if item["kind"] == "reminder":
+        raise HTTPException(400, "Tick a reminder instead.")
     memory.mark_not_important(db, item)
     return {"ok": True}
 
@@ -198,9 +207,11 @@ def get_memory():
 
 
 @app.delete("/api/memory/{kind}/{row_id}", dependencies=[Depends(auth)])
-def delete_memory(kind: Literal["facts", "reminders", "feedback"], row_id: int):
+def delete_memory(kind: Literal["facts", "reminders", "feedback"], row_id: int, background: BackgroundTasks):
     if not (memory.put_back(db, row_id) if kind == "feedback" else memory.delete(db, kind, row_id)):
         raise HTTPException(404, "Already gone.")
+    if kind == "feedback":  # others with the same title come back too
+        background.add_task(assistant.poll)
     return {"ok": True}
 
 
