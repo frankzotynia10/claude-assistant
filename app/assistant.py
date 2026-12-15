@@ -151,7 +151,7 @@ class Assistant:
                 system: str = brief_mod.ASK_SYSTEM, purpose: str = "ask") -> tuple[str, list[dict]]:
         """Claude's answer, and the actions it asks for. Nothing has been done yet."""
         reply = self.llm.run(
-            brief_mod.ask_prompt(brief_mod.digest(self.db, self.cfg, now), question,
+            brief_mod.ask_prompt(brief_mod.digest(self.db, self.cfg, now, whole_calendar=True), question,
                                  memory.context(self.db, self.cfg, now), history),
             model=self.cfg.llm.ask_model, system=system, purpose=purpose,
         )

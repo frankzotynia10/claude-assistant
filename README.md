@@ -93,6 +93,8 @@ Chat about your day, with follow-up questions:
   Give a time and you also get a push then. With no time, or only a day, there's no alert.
 - **Repeating reminders** can be daily, weekdays or weekly, and need a time. Ticking one moves it to its
   next time; remove it for good under Memory.
+- **Schedule questions** cover today and tomorrow, including meetings you keep out of the Inbox, except titles
+  in `rules.ignore_event_titles` and ones you declined.
 - The **Memory** page lists your reminders, facts and what you marked not important, with a button to
   remove or put back each one.
 

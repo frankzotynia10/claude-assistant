@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from app import memory, notify
+from app import brief, memory, notify
 from app.assistant import Assistant
 from app.config import Config
 from app.db import DB
@@ -47,6 +47,24 @@ def test_ask_sends_history_and_facts(db, cfg):
     seen = []
     assert asker(db, cfg, "Free.", seen)("what about tomorrow?", [(True, "how's today?"), (False, "Busy.")]) == "Free."
     assert "Owner: how's today?" in seen[0] and "You: Busy." in seen[0] and "Off on Fridays" in seen[0]
+
+
+def test_ask_knows_events_kept_out_of_the_inbox(db, cfg):
+    cfg.rules.ignore_event_titles = ["Lunch"]
+
+    def event(title, **meta):
+        return Item("google_calendar", title, "event", title, "", "", "2026-12-16T15:00:00+00:00",
+                    {"start": "2026-12-16T15:00:00+00:00", "end": "2026-12-16T16:00:00+00:00", **meta})
+    db.upsert_items([event("Garden club"), event("Swim class"), event("Lunch"), event("Old plan", cancelled=True),
+                     event("Not going", response="declined")], NOW.isoformat())
+    db.x("UPDATE items SET priority='ignore'")
+    db.x("UPDATE items SET status='dismissed' WHERE title='Swim class'")
+    seen = []
+    asker(db, cfg, "Two things.", seen)("what's on my calendar tomorrow?")
+    assert "10:00–11:00 Garden club" in seen[0] and "Swim class" in seen[0] and "[quiet]" in seen[0]
+    assert not any(t in seen[0] for t in ("Lunch", "Old plan", "Not going"))
+    assert "only known up to Wednesday 21:00" in seen[0]
+    assert "Garden club" not in brief.digest(db, cfg, NOW)  # the brief sticks to what the Inbox shows
 
 
 def test_remember_and_forget(db, cfg):
