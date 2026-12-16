@@ -130,8 +130,7 @@ class WowConfig(BaseModel):
     faction: str = "alliance"
     professions: list[str] = Field(default_factory=lambda: ["alchemy"])
     report_times: list[str] = Field(default_factory=lambda: ["06:00", "20:00"])
-    min_buy_copper: int = 10000  # ignore buy ideas under 1 gold a unit
-    max_hold_gold: int = 300  # suggest holding no more than this much gold in any one item
+    max_craft_gold: int = 5  # most gold of materials to tie up in one recipe
     deliver: str = "discord"  # "discord" (needs DISCORD_WEBHOOK_URL) or "app"
 
 

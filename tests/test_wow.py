@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta, timezone
 
 from app.config import WowConfig
-from app.wow import Market, buys, crafts, render, sells
+from app.wow import Market, crafts, gathers, render, sells
 
 G = 10000  # copper per gold
 DAYS = [datetime(2026, 11, 1, tzinfo=timezone.utc) + timedelta(days=i) for i in range(35)]
@@ -20,27 +20,28 @@ def market(rows, history, recipes=()):
                   list(recipes), DAYS[-1])
 
 
-SWINGING = [30 * G, 40 * G, 35 * G] * 11 + [30 * G, 40 * G]  # bounces between 30g and 40g
-SLIDING = [60 * G - i * G for i in range(35)]  # falls steadily from 60g to 26g
+def test_gathers_lists_fast_selling_herbs_and_raw_fish_at_a_cautious_price():
+    rows = [row(1, "Dreamfoil", 80 * 100, spd=3000, sub=9), row(2, "Slow Herb", 5 * G, spd=10, sub=9),
+            row(3, "Raw Salmon", 20 * 100, spd=500, cls=0, sub=5), row(4, "Baked Salmon", 90 * 100, spd=500, cls=0, sub=5),
+            row(5, "Leather", 2 * G, spd=900)]
+    m = market(rows, {1: [60 * 100] * 35, 2: [5 * G] * 35, 3: [20 * 100] * 35, 4: [90 * 100] * 35, 5: [2 * G] * 35})
+    got = gathers(m, ["herbalism", "fishing"])
+    assert [(o["name"], o["price"]) for o in got] == [("Dreamfoil", 60 * 100), ("Raw Salmon", 20 * 100)]
+    assert [o["name"] for o in gathers(m, ["fishing"])] == ["Raw Salmon"]
 
 
-def test_buys_want_a_dip_in_a_swinging_market():
-    m = market(
-        [row(1, "Salt", 22 * G), row(2, "Sliding", 22 * G), row(3, "Illiquid", 22 * G, spd=1)],
-        {1: SWINGING, 2: SLIDING, 3: SWINGING},
-    )
-    got = buys(m)
-    assert [o["name"] for o in got] == ["Salt"]
-    salt = got[0]
-    assert salt["target"] == 40 * G and salt["usual"] == 35 * G
-    assert salt["hold"] == 13  # 300g budget at 22g, under 2 days of sales (100)
+def craft_market(now, history, cost=G, name="Potion", spd=100):
+    return market([row(1, "Potion", now, spd=spd), row(2, "Herb", cost)], {1: history, 2: [cost] * 35},
+                  [{"name": name, "product": 1, "qty": 1, "reagents": [[2, 1]], "skill": 200}])
 
 
-def test_buys_skip_things_you_can_make_cheaper():
-    reagent = row(10, "Ore", 1 * G, spd=500)
-    m = market([row(1, "Bar", 22 * G), reagent], {1: SWINGING, 10: [G] * 35},
-               [{"name": "Smelt Bar", "product": 1, "qty": 1, "reagents": [[10, 2]]}])
-    assert buys(m) == []
+def test_crafts_stay_small_and_ignore_price_spikes():
+    good = crafts(craft_market(2 * G, [2 * G] * 35), max_gold=5)[0]
+    assert good["make"] == 5 and round(good["profit"]) == 9000  # 5g of materials; 2g less the 5% cut
+    assert crafts(craft_market(2 * G, [2 * G] * 35, spd=30))[0]["make"] == 3  # a tenth of a day's sales
+    assert crafts(craft_market(3 * G, [G] * 34 + [3 * G])) == []  # only today's price is high
+    assert crafts(craft_market(20 * G, [20 * G] * 35, cost=6 * G), max_gold=5) == []  # over budget
+    assert crafts(craft_market(2 * G, [2 * G] * 35, spd=5)) == []  # too slow to sell
 
 
 def test_sells_flag_your_herbs_when_high():
@@ -55,9 +56,9 @@ def test_crafts_and_render():
     rows = [row(1, "Arcanite Bar", 26 * G, spd=80), row(2, "Thorium Bar", G // 4), row(3, "Arcane Crystal", 11 * G)]
     rec = [{"name": "Transmute: Arcanite", "product": 1, "qty": 1, "reagents": [[2, 1], [3, 1]], "skill": 275}]
     m = market(rows, {1: [26 * G] * 35, 2: [G // 4] * 35, 3: [11 * G] * 35}, rec)
-    c = crafts(m)
+    c = crafts(m, max_gold=20)
     assert c[0]["cooldown"] and abs(c[0]["profit"] / G - 13.45) < 0.01
-    title, body, summary = render(m, WowConfig(), "morning")
+    title, body, summary = render(m, WowConfig(max_craft_gold=20), "morning")
     assert title == "AH morning report"
     assert "Data by [Umbral Market](https://umbralmarket.com/forever)" in body
     assert "(https://umbralmarket.com/forever/item/1)" in body
@@ -71,7 +72,7 @@ def test_discord_card(monkeypatch):
     rows = [row(1, "Arcanite Bar", 26 * G, spd=80), row(2, "Thorium Bar", G // 4), row(3, "Arcane Crystal", 11 * G)]
     rec = [{"name": "Transmute: Arcanite", "product": 1, "qty": 1, "reagents": [[2, 1], [3, 1]], "skill": 275}]
     m = market(rows, {1: [26 * G] * 35, 2: [G // 4] * 35, 3: [11 * G] * 35}, rec)
-    e = wow.embed(m, WowConfig(), "evening")
+    e = wow.embed(m, WowConfig(max_craft_gold=20), "evening")
     assert e["title"] == "AH evening report" and len(e["fields"]) == 3
     assert "Umbral Market" in e["footer"]["text"]
     assert "(https://umbralmarket.com/forever/item/1)" in e["fields"][2]["value"] and "profit** each" in e["fields"][2]["value"]

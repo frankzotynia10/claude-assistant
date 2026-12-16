@@ -122,9 +122,10 @@ button below it.
 
 ### Auction house report (optional, for fun)
 
-A twice-daily World of Warcraft: Forever report posted to Discord: what to buy and resell, which of
-your own goods are selling high, and what's worth crafting. Prices come from
-[Umbral Market](https://umbralmarket.com/forever).
+A twice-daily World of Warcraft: Forever report posted to Discord: which herbs and fish are worth
+gathering, which of your own goods are selling high, and small crafts that still profit at a
+cautious price. It never suggests buying things to resell. `wow.max_craft_gold` (default 5) caps the
+materials for any one recipe. Prices come from [Umbral Market](https://umbralmarket.com/forever).
 
 ## How it stays cheap
 

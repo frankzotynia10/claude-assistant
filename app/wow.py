@@ -1,4 +1,7 @@
-"""Auction house report for WoW: Forever: what to buy and hold, what to sell now, what to craft.
+"""Auction house report for WoW: Forever: what to gather, what to sell now, what to craft cheaply.
+
+It never suggests buying things to resell: checked against past prices, that mostly lost money on
+anything over about 10 silver. Crafts use a cautious sale price and a small materials budget.
 
 Prices come from Umbral Market's free API (https://umbralmarket.com/forever), which updates about
 hourly. Their terms ask for a visible "Data by Umbral Market" link and item names linked to their
@@ -27,6 +30,9 @@ AH_CUT = 0.05  # the auction house keeps 5% of each sale
 
 HERB = (7, 9)  # item class Trade Goods, subclass Herb
 FISH_NAME = re.compile(r"^Raw |Snapper|Eel$|Salmon|Blackmouth|Smallfish|Mackerel|Lobster|Sagefish|Mightfish|Yellowtail", re.I)
+
+
+COOKED = re.compile(r"Baked|Boiled|Broiled|Cooked|Filet|Grilled|Poached|Smoked|Steak|Stew|Bisque|Chowder", re.I)
 
 
 @dataclass
@@ -83,6 +89,15 @@ def _now(r: dict) -> float:
     return r.get("mkt") or r.get("minp") or 0
 
 
+def steady(m: Market, iid: int) -> float | None:
+    """A cautious sale price: today's, or the past week's middle price if that's lower."""
+    r = m.rows.get(iid)
+    week = _daily(m, iid)[-7:]
+    if not r or not _now(r) or len(week) < 4:
+        return None
+    return min(_now(r), st.median(week))
+
+
 def craft_cost(m: Market, rc: dict) -> float | None:
     total = 0.0
     for iid, qty in rc["reagents"]:
@@ -100,31 +115,17 @@ def yours(m: Market) -> set[int]:
     return ids
 
 
-def buys(m: Market, min_unit: int = 10000, max_hold_gold: int = 300, limit: int = 6) -> list[dict]:
-    """Liquid items whose price swings around a stable level and sits near the bottom now."""
-    cheaper_to_make = {rc["product"]: c for rc in m.recipes if (c := craft_cost(m, rc))}
+def gathers(m: Market, professions: list[str], limit: int = 5) -> list[dict]:
+    """The best-paying herbs and raw fish that sell quickly. Costs nothing but time."""
     out = []
     for iid, r in m.rows.items():
-        prices = _daily(m, iid)
-        now, spd = _now(r), r.get("sold_per_day") or 0
-        if len(prices) < 25 or spd < 5 or now < min_unit:
-            continue
-        if iid in cheaper_to_make and cheaper_to_make[iid] < now:
-            continue  # you can make it for less than buying it
-        med = st.median(prices)
-        hi = sorted(prices)[int(len(prices) * 0.8)]  # a level it reaches regularly
-        drift = st.median(prices[-10:]) / st.median(prices[:10]) - 1
-        crosses = sum(1 for a, b in zip(prices, prices[1:]) if (a - med) * (b - med) < 0)
-        swing = (hi - min(prices)) / med
-        target = hi * (1 - AH_CUT)
-        if drift < -0.25 or crosses < 4 or swing < 0.25 or now > 0.85 * med or target <= now:
-            continue
-        # No more than ~2 days of sales (so you can get out) and no more than max_hold_gold.
-        hold = max(1, min(int(2 * spd), int(max_hold_gold * 10000 // now)))
-        out.append({"id": iid, "name": r["name"], "now": now, "usual": med, "target": hi, "low": min(prices),
-                    "per_unit": target - now, "pct": (target - now) / now, "spd": spd, "hold": hold,
-                    "potential": (target - now) * hold})
-    out.sort(key=lambda o: -o["potential"])
+        name = r["name"] or ""
+        herb = "herbalism" in professions and (r["cls"], r["sub"]) == HERB
+        fish = "fishing" in professions and FISH_NAME.search(name) and not COOKED.search(name)
+        spd, price = r.get("sold_per_day") or 0, steady(m, iid)
+        if (herb or fish) and price and spd >= 200:
+            out.append({"id": iid, "name": name, "price": price, "spd": spd})
+    out.sort(key=lambda o: -o["price"])
     return out[:limit]
 
 
@@ -146,22 +147,27 @@ def sells(m: Market, limit: int = 8) -> list[dict]:
     return out[:limit]
 
 
-def crafts(m: Market, limit: int = 6) -> list[dict]:
-    out = []
+def crafts(m: Market, max_gold: int = 5, limit: int = 5) -> list[dict]:
+    """Recipes that still pay at a cautious sale price, with at most max_gold of materials tied up."""
+    out, cooldowns = [], []
     for rc in m.recipes:
         prod = m.rows.get(rc["product"])
-        cost = craft_cost(m, rc)
-        if not prod or not cost or not _now(prod):
+        cost, price = craft_cost(m, rc), steady(m, rc["product"])
+        if not prod or not cost or not price or cost > max_gold * 10000:
+            continue
+        sell, spd = price * (1 - AH_CUT), prod.get("sold_per_day") or 0
+        profit = sell - cost
+        if profit < max(1000, 0.2 * cost) or spd < 20:  # at least 10 silver and 20%
             continue
         cooldown = rc["name"].startswith("Transmute")
-        spd = prod.get("sold_per_day") or 0
-        profit = _now(prod) * (1 - AH_CUT) - cost
-        if profit < 2 * 10000 or spd < (1 if cooldown else 5):
-            continue
-        out.append({"id": rc["product"], "name": rc["name"], "cost": cost, "sell": _now(prod) * (1 - AH_CUT),
-                    "profit": profit, "spd": spd, "cooldown": cooldown, "skill": rc.get("skill")})
-    out.sort(key=lambda o: -o["profit"] * min(o["spd"], 20))
-    return out[:limit]
+        # Stay inside the budget, and under a tenth of a day's sales so they don't sit unsold.
+        make = 1 if cooldown else max(1, min(int(max_gold * 10000 // cost), int(spd // 10)))
+        (cooldowns if cooldown else out).append(
+            {"id": rc["product"], "name": rc["name"], "cost": cost, "sell": sell, "profit": profit, "make": make,
+             "spd": spd, "cooldown": cooldown, "skill": rc.get("skill")})
+    out.sort(key=lambda o: -o["profit"] * o["make"])
+    cooldowns.sort(key=lambda o: -o["profit"])
+    return (cooldowns[:2] + out)[:limit]
 
 
 # ---- report -------------------------------------------------------------------
@@ -175,18 +181,21 @@ def link(iid: int, name: str) -> str:
     return f"[{name}]({SITE}/item/{iid})"
 
 
+def _craft_note(o: dict) -> str:
+    if o["cooldown"]:
+        return "Has a cooldown, so pick one transmute."
+    return f"Make up to {o['make']} ({gold(o['make'] * o['cost'])} of materials)."
+
+
 def render(m: Market, cfg: WowConfig, when: str) -> tuple[str, str, str]:
     """Returns (title, markdown, one-line summary for the push)."""
-    b, s, c = buys(m, cfg.min_buy_copper, cfg.max_hold_gold), sells(m), crafts(m)
-    lines = []
-    lines.append("## Buy and hold")
-    if b:
-        for o in b:
-            lines.append(f"- **{link(o['id'], o['name'])}** {gold(o['now'])} (usual {gold(o['usual'])}, often "
-                         f"{gold(o['target'])}): +{o['pct'] * 100:.0f}% after the cut. Sells {o['spd']:.0f}/day; "
-                         f"hold up to {o['hold']} ({gold(o['hold'] * o['now'])}). Low {gold(o['low'])}.")
+    g, s, c = gathers(m, cfg.professions), sells(m), crafts(m, cfg.max_craft_gold)
+    lines = ["## Worth gathering"]
+    if g:
+        for o in g:
+            lines.append(f"- **{link(o['id'], o['name'])}** about {gold(o['price'])} each. Sells {o['spd']:,.0f}/day.")
     else:
-        lines.append("- Nothing liquid is unusually cheap right now.")
+        lines.append("- Nothing you gather stands out right now.")
     lines.append("\n## Sell now (yours, priced high)")
     if s:
         for o in s:
@@ -194,51 +203,50 @@ def render(m: Market, cfg: WowConfig, when: str) -> tuple[str, str, str]:
                          f"({gold(o['usual'])}). Sells {o['spd']:.0f}/day.")
     else:
         lines.append("- Your herbs, fish and potions are at normal prices.")
-    lines.append("\n## Worth crafting")
+    lines.append("\n## Small crafts")
     if c:
         for o in c:
-            cd = " (cooldown: use it every time it's up)" if o["cooldown"] else ""
+            skill = f" Needs skill {o['skill']}." if o["skill"] else ""
             lines.append(f"- **{link(o['id'], o['name'])}**: materials {gold(o['cost'])}, sells {gold(o['sell'])} "
-                         f"after the cut, **+{gold(o['profit'])}** each. Sells {o['spd']:.0f}/day.{cd}")
+                         f"after the cut, **+{gold(o['profit'])}** each. {_craft_note(o)}{skill}")
     else:
-        lines.append("- No recipe of yours clears 2g profit right now.")
+        lines.append(f"- No recipe is a safe profit on {cfg.max_craft_gold}g of materials right now.")
     stamp = f"Prices from {m.updated:%b %d %H:%M} UTC. " if m.updated else ""
-    lines.append(f"\n{stamp}Usual = median of the price history (up to 90 days); materials priced at market (what you'd get selling them). "
+    lines.append(f"\n{stamp}Gathering and craft prices are cautious: today's, or the past week's middle price if "
+                 f"that's lower. Usual = median of the price history (up to 90 days). "
                  f"Data by [Umbral Market]({SITE}).")
-    title = f"AH {when} report"
     bits = []
-    if b:
-        bits.append("Buy " + ", ".join(o["name"] for o in b[:2]))
     if s:
         bits.append("Sell " + ", ".join(o["name"] for o in s[:2]))
     if c:
         bits.append(f"Craft {c[0]['name']} +{gold(c[0]['profit'])}")
-    return title, "\n".join(lines), " · ".join(bits) or "Nothing stands out today."
+    if g:
+        bits.append("Gather " + ", ".join(o["name"] for o in g[:2]))
+    return f"AH {when} report", "\n".join(lines), " · ".join(bits) or "Nothing stands out today."
 
 
 def embed(m: Market, cfg: WowConfig, when: str) -> dict:
     """The same report as a compact Discord card."""
-    b, s, c = buys(m, cfg.min_buy_copper, cfg.max_hold_gold), sells(m), crafts(m)
+    g, s, c = gathers(m, cfg.professions), sells(m), crafts(m, cfg.max_craft_gold)
     fields = [
-        {"name": "🛒 Buy now, sell later", "value": clip([
-            f"**{link(o['id'], o['name'])}**\nBuy up to {o['hold']} at {gold(o['now'])}. List them at {gold(o['target'])} "
-            f"and make about **{gold(o['per_unit'])} each** (total {gold(o['per_unit'] * o['hold'])})."
-            for o in b] or ["Nothing is unusually cheap right now."])},
+        {"name": "🌿 Worth gathering", "value": clip([
+            f"**{link(o['id'], o['name'])}**: about {gold(o['price'])} each."
+            for o in g] or ["Nothing you gather stands out right now."])},
         {"name": "💰 Sell yours now", "value": clip([
             f"**{link(o['id'], o['name'])}**: going for {gold(o['now'])}, usually {gold(o['usual'])}."
             for o in s] or ["Your herbs, fish and potions are at normal prices."])},
-        {"name": "⚗️ Craft and sell", "value": clip([
+        {"name": "⚗️ Small crafts", "value": clip([
             f"**{link(o['id'], o['name'])}**: costs {gold(o['cost'])} to make, sells for {gold(o['sell'])}, "
-            f"**{gold(o['profit'])} profit** each." + (" Daily cooldown, so do it every time." if o["cooldown"] else "")
-            for o in c] or ["Nothing is worth crafting right now."])},
+            f"**{gold(o['profit'])} profit** each. {_craft_note(o)}"
+            for o in c] or [f"No recipe is a safe profit on {cfg.max_craft_gold}g of materials right now."])},
     ]
     stamp = f"Prices {m.updated:%b %d %H:%M} UTC · " if m.updated else ""
     return {
         "title": f"AH {when} report", "url": SITE, "color": 0xE8B44C,
-        "description": f"Alliance PvE · {', '.join(p.title() for p in cfg.professions)}",
+        "description": f"{cfg.faction.title()} · {', '.join(p.title() for p in cfg.professions)}",
         "fields": fields,
-        "footer": {"text": f"{stamp}Profits are after the 5% AH cut. Buy amounts are about 2 days of sales, max "
-                           f"{cfg.max_hold_gold}g per item. Data by Umbral Market (umbralmarket.com)"},
+        "footer": {"text": f"{stamp}Cautious prices, after the 5% AH cut on crafts. At most {cfg.max_craft_gold}g of "
+                           f"materials per recipe. Data by Umbral Market (umbralmarket.com)"},
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 

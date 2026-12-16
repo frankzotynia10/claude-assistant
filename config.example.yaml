@@ -67,7 +67,7 @@ wow:
   faction: alliance
   professions: [alchemy]
   report_times: ["06:00", "20:00"]
-  max_hold_gold: 300        # most gold to suggest putting into one item
+  max_craft_gold: 5         # most gold of materials to tie up in one recipe
   deliver: discord          # needs DISCORD_WEBHOOK_URL in .env; app = Reports. A webhook saved in the app wins
 
 # Optional: Cloudflare Access in front of the public address. With both set, requests that arrive
