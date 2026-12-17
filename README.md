@@ -118,7 +118,8 @@ If your address is behind Cloudflare Access, it needs
 
 A place for scheduled jobs to deliver longer write-ups. Anything that can make an HTTP request can
 post one (see [API](#api)), and your phone gets a push. Pull requests named in a report get a merge
-button below it.
+button below it. Reports are markdown: headings, lists, bold, links and `| tables |` (on a phone each row
+becomes its own block, with the first column as its title).
 
 ### Auction house report (optional, for fun)
 

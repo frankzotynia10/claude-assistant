@@ -160,6 +160,19 @@
   .md .mh:first-child { margin-top: 0; }
   .md ul, .md ol { margin: 0 0 8px; padding-left: 20px; }
   .md li { margin: 4px 0; }
+  .md table { border-collapse: collapse; font-size: 14px; line-height: 1.4; margin: 0 0 10px; width: 100%; }
+  .md th, .md td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line); }
+  .md th { color: var(--muted); font-weight: 600; font-size: 13px; }
+  .md th:first-child, .md td:first-child { padding-left: 0; }
+  @media (max-width: 700px) {
+    .md thead { display: none; }
+    .md table, .md tbody, .md tr, .md td { display: block; width: auto; }
+    .md tr { padding: 10px 0; border-bottom: 1px solid var(--line); }
+    .md tr:first-child { padding-top: 2px; }
+    .md td { border: 0; padding: 2px 0; }
+    .md td:first-child { font-weight: 650; font-size: 15.5px; padding-bottom: 4px; }
+    .md td[data-label]:not(:first-child)::before { content: attr(data-label) ": "; color: var(--muted); }
+  }
   .md a { color: var(--info); text-decoration: underline; text-underline-offset: 2px; }
   .report .toggle { margin-top: 10px; color: var(--accent); font-weight: 600; font-size: 14.5px; padding: 0; }
   .report.flash { animation: flash 1.6s ease; }
@@ -554,11 +567,30 @@ function mdInline(text) {
   if (last < text.length) out.push(text.slice(last));
   return out;
 }
+const mdCells = line => line.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
 function md(text) {
   const root = el("div", { class: "md" });
-  let list = null, para = null;
+  let list = null, para = null, table = null;
   for (const raw of text.split("\n")) {
     const line = raw.trim();
+    // Tables: rows start with "|"; a |---|---| row turns the row above it into the header.
+    if (line.startsWith("|")) {
+      list = para = null;
+      if (!table) { table = { body: el("tbody"), labels: [] }; table.el = el("table", {}, table.body); root.append(table.el); }
+      if (/^\|?[\s:|-]+$/.test(line) && line.includes("-")) {
+        const head = table.body.lastElementChild;
+        if (head) {
+          head.remove();
+          table.labels = [...head.children].map(td => td.textContent);
+          table.el.prepend(el("thead", {}, el("tr", {}, [...head.children].map(td => el("th", {}, [...td.childNodes])))));
+        }
+        continue;
+      }
+      // data-label lets narrow screens show each row as "Label: value" lines instead of columns.
+      table.body.append(el("tr", {}, mdCells(line).map((c, i) => el("td", table.labels[i] ? { "data-label": table.labels[i] } : {}, mdInline(c)))));
+      continue;
+    }
+    table = null;
     const h = line.match(/^#{1,6}\s+(.*)$/), ul = line.match(/^[-*•]\s+(.*)$/), ol = line.match(/^\d+[.)]\s+(.*)$/);
     if (!line) { list = para = null; continue; }
     if (h) { list = para = null; root.append(el("div", { class: "mh" }, mdInline(h[1].replace(/\*\*/g, "")))); continue; }
