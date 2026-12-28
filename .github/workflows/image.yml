@@ -54,16 +54,18 @@ jobs:
           cache-to: type=gha,mode=max
 
   deploy:
-    # n8n then SSHes into apollo: docker compose pull && up -d.
+    # n8n then updates the running container: docker compose pull && up -d.
     needs: image
     runs-on: ubuntu-latest
     steps:
       - name: Trigger n8n deploy
         env:
           SECRET: ${{ secrets.N8N_DEPLOY_SECRET }}
+          WEBHOOK_URL: ${{ secrets.N8N_DEPLOY_WEBHOOK_URL }}
         run: |
           if [ -z "$SECRET" ]; then echo "N8N_DEPLOY_SECRET not set; skipping deploy"; exit 0; fi
-          curl -fsS -X POST https://n8n.mayfairlabs.cloud/webhook/claude-assistant-deploy \
+          if [ -z "$WEBHOOK_URL" ]; then echo "::error::N8N_DEPLOY_WEBHOOK_URL not set; image pushed but not deployed"; exit 1; fi
+          curl -fsS -X POST "$WEBHOOK_URL" \
             -H "Content-Type: application/json" \
             -H "X-Deploy-Secret: $SECRET" \
             -d '{"repo": "${{ github.repository }}", "commit": "${{ github.sha }}"}'
